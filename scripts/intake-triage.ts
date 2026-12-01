@@ -5,6 +5,16 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
+import {
+  GEMINI_DECISION_MODEL,
+  GEMINI_HYDROGEN_MODEL,
+  callGeminiDecisions,
+  callHydrogenStructuredTriage,
+  generateClarifyingQuestions,
+  hasGoogleAuth,
+  type DecisionTriageResult,
+  type GoogleAuthConfig,
+} from "../src/gemini.ts";
 import { quote } from "../src/harm.ts";
 import {
   DEFAULT_JEV_THRESHOLDS,
@@ -27,6 +37,8 @@ export interface TriageArtifact {
   repo: string;
   issueNumber: number;
   replyGate: ReplyGatePolicy;
+  triageBackend: DecisionTriageResult["backend"];
+  clarifyModel: string | null;
   decision: TriageDecision;
   stamp: IntakeStampV1;
   suggestedComment: string | null;
@@ -95,6 +107,53 @@ function parseIssueFromGithubEvent(eventPath: string): IssueInput | null {
   };
 }
 
+async function runDecisionCascade(
+  issue: IssueInput,
+  options: {
+    skipModel: boolean;
+    googleAuth: GoogleAuthConfig;
+    thresholds: JevThresholdsConfig;
+    typesafeApiKey?: string;
+  },
+): Promise<DecisionTriageResult> {
+  if (options.skipModel) {
+    return {
+      ok: false,
+      backend: "degraded",
+      scores: { harm: null, missingInfo: null, forkPatch: null, deepT3: null },
+      error: "Decision model skipped via --skip-jev; degraded to read-only review.",
+    };
+  }
+
+  const errors: string[] = [];
+
+  // 1. Primary: Google Gemini Decisions API (gemini-decision-1, zero output tokens)
+  if (hasGoogleAuth(options.googleAuth)) {
+    const decisionRes = await callGeminiDecisions(issue, options.googleAuth);
+    if (decisionRes.ok) return decisionRes;
+    if (decisionRes.error) errors.push(decisionRes.error);
+
+    // 2. Keyless Vertex AI fallback: gemini-4-hydrogen structured JSON triage
+    const hydrogenRes = await callHydrogenStructuredTriage(issue, options.googleAuth);
+    if (hydrogenRes.ok) return hydrogenRes;
+    if (hydrogenRes.error) errors.push(hydrogenRes.error);
+  }
+
+  // 3. Optional legacy fallback: TypeSafe Jev (jev-1.14.0) if TYPESAFE_API_KEY is configured
+  if (options.typesafeApiKey?.trim()) {
+    const jevRes = await callJevTriage(issue, { config: options.thresholds, apiKey: options.typesafeApiKey });
+    if (jevRes.ok) return { ...jevRes, backend: "jev-1.14.0" };
+    if (jevRes.error) errors.push(jevRes.error);
+  }
+
+  return {
+    ok: false,
+    backend: "degraded",
+    scores: { harm: null, missingInfo: null, forkPatch: null, deepT3: null },
+    error: errors.join(" | ") || "No Google WIF/API key or TYPESAFE_API_KEY configured.",
+  };
+}
+
 export async function runTriageCli(argv: string[], env: Record<string, string | undefined> = process.env): Promise<number> {
   const { values } = parseArgs({
     args: argv,
@@ -135,21 +194,52 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
   const repoConfig = reposConfig.repos[issue.repo];
   const replyGate: ReplyGatePolicy = repoConfig?.replyGate ?? reposConfig.defaults.replyGate;
 
-  const jevResult = values["skip-jev"]
-    ? {
-        ok: false,
-        scores: { harm: null, missingInfo: null, forkPatch: null, deepT3: null },
-        error: "Jev skipped via --skip-jev; degraded to read-only review.",
-      }
-    : await callJevTriage(issue, { config: thresholds, apiKey: env.TYPESAFE_API_KEY });
+  const googleAuth: GoogleAuthConfig = {
+    accessToken: env.GOOGLE_ACCESS_TOKEN,
+    projectId: env.GCP_PROJECT_ID,
+    location: env.GCP_LOCATION || "global",
+    apiKey: env.GEMINI_API_KEY,
+    model: env.GEMINI_MODEL || GEMINI_HYDROGEN_MODEL,
+    decisionModel: env.GEMINI_DECISION_MODEL || GEMINI_DECISION_MODEL,
+  };
+
+  const triageRes = await runDecisionCascade(issue, {
+    skipModel: values["skip-jev"],
+    googleAuth,
+    thresholds,
+    typesafeApiKey: env.TYPESAFE_API_KEY,
+  });
 
   const decision = evaluateTriage({
     issue,
     contributors,
     thresholds,
     replyGate,
-    jevResult,
+    jevResult: triageRes,
   });
+
+  let suggestedComment = defaultSuggestedComment(decision);
+  let clarifyModel: string | null = null;
+
+  // Dynamic clarifying question generation via gemini-4-hydrogen (falls back cleanly to static template).
+  if (
+    !values["skip-jev"] &&
+    decision.route === "clarify" &&
+    decision.autoReply?.allowed &&
+    hasGoogleAuth(googleAuth)
+  ) {
+    const generated = await generateClarifyingQuestions(
+      issue,
+      googleAuth,
+      reposConfig.defaults.maxClarifyQuestions || 2,
+    );
+    if (generated.ok && generated.markdown) {
+      suggestedComment = generated.markdown;
+      clarifyModel = generated.model;
+    } else {
+      console.log(`Clarify generation fallback to template: ${quote(generated.error ?? "unknown")}`);
+    }
+  }
 
   const runId = env.GITHUB_RUN_ID ? `gh-run-${env.GITHUB_RUN_ID}` : `local-${Date.now()}`;
   const artifactUrl =
@@ -175,9 +265,11 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
     repo: issue.repo,
     issueNumber: issue.issueNumber,
     replyGate,
+    triageBackend: triageRes.backend,
+    clarifyModel,
     decision,
     stamp,
-    suggestedComment: defaultSuggestedComment(decision),
+    suggestedComment,
   };
 
   if (values.out) {
@@ -194,12 +286,13 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
         needs_readonly_review: String(decision.needsReadonlyReview),
         needs_sandbox_run: String(decision.needsSandboxRun),
         jev_degraded: String(decision.jevDegraded),
+        triage_backend: triageRes.backend,
       }),
     );
   }
 
   console.log(
-    `Triage completed for ${quote(`${issue.repo}#${issue.issueNumber}`)}: route=${quote(decision.route)}, label=${quote(decision.targetLabel)}, flags=${quote(decision.flags)}, jevDegraded=${decision.jevDegraded}`,
+    `Triage completed for ${quote(`${issue.repo}#${issue.issueNumber}`)}: backend=${quote(triageRes.backend)}, clarifyModel=${quote(clarifyModel)}, route=${quote(decision.route)}, label=${quote(decision.targetLabel)}, flags=${quote(decision.flags)}, degraded=${decision.jevDegraded}`,
   );
   return 0;
 }

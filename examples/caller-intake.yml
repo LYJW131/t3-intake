@@ -14,5 +14,10 @@ jobs:
     permissions:
       contents: read
       issues: read
+      id-token: write
     uses: LYJW131/t3-intake/.github/workflows/intake-triage.yml@main
+    with:
+      gcp_project_id: ${{ vars.GCP_PROJECT_ID }}
+      gcp_wif_provider: ${{ vars.GCP_WIF_PROVIDER }}
+      gcp_service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
     secrets: inherit

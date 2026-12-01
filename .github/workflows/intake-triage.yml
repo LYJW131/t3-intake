@@ -14,24 +14,49 @@ on:
         required: false
         default: "main"
       enable_readonly_review:
-        description: "Run optional Layer 1 read-only code review when Jev is uncertain or degraded"
+        description: "Run optional Layer 1 read-only review with gemini-4-hydrogen when Layer 0.5 is uncertain or degraded"
         type: boolean
         required: false
-        default: false
+        default: true
       app_client_id:
         description: "GitHub App client ID for lyjw131[bot] (public identifier)"
         type: string
         required: false
         default: "Iv23liSmKTDKh0bxIfzB"
-    secrets:
-      TYPESAFE_API_KEY:
-        description: "Optional TypeSafe API key for Layer 0.5 Jev (jev-1.14.0) triage; degrades safely if omitted"
+      gcp_project_id:
+        description: "GCP project ID for keyless Workload Identity Federation (non-secret)"
+        type: string
         required: false
+        default: ""
+      gcp_wif_provider:
+        description: "GCP Workload Identity Provider full resource name (non-secret)"
+        type: string
+        required: false
+        default: ""
+      gcp_service_account:
+        description: "GCP minimal-privilege Service Account email for Gemini/Vertex AI (non-secret)"
+        type: string
+        required: false
+        default: ""
+      gcp_location:
+        description: "Vertex AI location (default: global)"
+        type: string
+        required: false
+        default: "global"
+      gemini_model:
+        description: "Gemini generative model ID for dynamic clarify questions and Layer 1 read-only review"
+        type: string
+        required: false
+        default: "gemini-4-hydrogen"
+    secrets:
       AVATAR_APP_PRIVATE_KEY:
         description: "Private key for lyjw131[bot]; ONLY used in trusted default-branch publish job"
         required: false
-      CLAUDE_CODE_OAUTH_TOKEN:
-        description: "Optional Claude Code token for Layer 1 read-only review job"
+      GEMINI_API_KEY:
+        description: "Optional Gemini Developer API key fallback when GCP WIF OIDC is not configured"
+        required: false
+      TYPESAFE_API_KEY:
+        description: "Optional legacy TypeSafe Jev API key fallback"
         required: false
 
 permissions: {}
@@ -41,19 +66,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Layer 0.5: deterministic pre-filter + Jev (jev-1.14.0). Zero App private keys, zero repo write permissions.
+  # Layer 0.5: deterministic pre-filter + keyless Google OIDC (gemini-decision-1 -> gemini-4-hydrogen) -> optional Jev fallback.
+  # Zero App private keys, zero repo write permissions.
   triage:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       issues: read
+      id-token: write
     outputs:
       route: ${{ steps.run.outputs.route }}
       target_label: ${{ steps.run.outputs.target_label }}
       needs_readonly_review: ${{ steps.run.outputs.needs_readonly_review }}
       needs_sandbox_run: ${{ steps.run.outputs.needs_sandbox_run }}
       jev_degraded: ${{ steps.run.outputs.jev_degraded }}
+      triage_backend: ${{ steps.run.outputs.triage_backend }}
     steps:
       - name: Checkout trusted orchestrator scripts
         uses: actions/checkout@v5
@@ -68,10 +96,26 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      - name: Run Layer 0.5 deterministic + Jev triage
+      - name: Authenticate to Google Cloud via keyless OIDC (WIF)
+        id: gcp_auth
+        if: ${{ inputs.gcp_wif_provider != '' && inputs.gcp_service_account != '' }}
+        continue-on-error: true
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ inputs.gcp_wif_provider }}
+          service_account: ${{ inputs.gcp_service_account }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/generative-language
+
+      - name: Run Layer 0.5 deterministic + Gemini decision/clarify triage
         id: run
         continue-on-error: true
         env:
+          GOOGLE_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
+          GCP_PROJECT_ID: ${{ inputs.gcp_project_id }}
+          GCP_LOCATION: ${{ inputs.gcp_location }}
+          GEMINI_MODEL: ${{ inputs.gemini_model }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
         run: |
@@ -91,8 +135,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Layer 1 optional read-only review: runs only when Jev is uncertain/degraded and explicitly enabled.
-  # Zero App private keys, zero Bash/network/write tools.
+  # Layer 1 optional read-only review: runs only when Layer 0.5 is uncertain/degraded and enabled.
+  # Zero App private keys, zero repo write permissions, zero code execution.
   readonly_review:
     needs: triage
     if: ${{ inputs.enable_readonly_review && needs.triage.outputs.needs_readonly_review == 'true' }}
@@ -100,6 +144,7 @@ jobs:
     timeout-minutes: 8
     permissions:
       contents: read
+      id-token: write
     steps:
       - name: Checkout target repository default branch (read-only)
         uses: actions/checkout@v5
@@ -107,7 +152,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
-      - name: Checkout trusted orchestrator harness settings
+      - name: Checkout trusted orchestrator scripts
         uses: actions/checkout@v5
         with:
           repository: ${{ inputs.orchestrator_repo }}
@@ -115,18 +160,52 @@ jobs:
           path: .t3-intake
           persist-credentials: false
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+
       - name: Download triage artifact
         uses: actions/download-artifact@v4
         with:
           name: intake-triage-${{ github.event.issue.number }}
           path: ${{ runner.temp }}/triage
 
-      - name: Verify read-only harness config
+      - name: Authenticate to Google Cloud via keyless OIDC (WIF)
+        id: gcp_auth
+        if: ${{ inputs.gcp_wif_provider != '' && inputs.gcp_service_account != '' }}
+        continue-on-error: true
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ inputs.gcp_wif_provider }}
+          service_account: ${{ inputs.gcp_service_account }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/generative-language
+
+      - name: Run Layer 1 read-only review with gemini-4-hydrogen
+        continue-on-error: true
         env:
-          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+          GOOGLE_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
+          GCP_PROJECT_ID: ${{ inputs.gcp_project_id }}
+          GCP_LOCATION: ${{ inputs.gcp_location }}
+          GEMINI_MODEL: ${{ inputs.gemini_model }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
         run: |
           test -f .t3-intake/harness/review-settings.json
-          echo "Read-only review harness ready (zero write permissions, zero App private key)."
+          node .t3-intake/scripts/intake-review.ts \
+            --event "$GITHUB_EVENT_PATH" \
+            --in "$RUNNER_TEMP/triage/triage-result.json" \
+            --out "$RUNNER_TEMP/triage-reviewed.json"
+
+      - name: Upload reviewed triage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: intake-triage-${{ github.event.issue.number }}-reviewed
+          path: ${{ runner.temp }}/triage-reviewed.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Trusted default-branch publish job: ONLY job allowed to mint minimal lyjw131[bot] App token.
   # Grants ONLY issues: write + pull-requests: write; strictly NEVER workflows: write or contents: write.
@@ -151,24 +230,40 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      - name: Download triage artifact
-        id: download
+      - name: Download reviewed triage artifact (if present)
+        id: download_reviewed
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: intake-triage-${{ github.event.issue.number }}-reviewed
+          path: ${{ runner.temp }}/result
+
+      - name: Download base triage artifact (fallback)
+        id: download_base
+        if: steps.download_reviewed.outcome != 'success'
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: intake-triage-${{ github.event.issue.number }}
           path: ${{ runner.temp }}/result
 
-      - name: Check whether App private key is configured
-        id: check_key
-        if: steps.download.outcome == 'success'
+      - name: Select artifact file and check App private key
+        id: prep
         env:
           HAS_APP_KEY: ${{ secrets.AVATAR_APP_PRIVATE_KEY != '' }}
-        run: echo "present=${HAS_APP_KEY}" >> "$GITHUB_OUTPUT"
+        run: |
+          if [ -f "$RUNNER_TEMP/result/triage-reviewed.json" ]; then
+            echo "file=$RUNNER_TEMP/result/triage-reviewed.json" >> "$GITHUB_OUTPUT"
+          elif [ -f "$RUNNER_TEMP/result/triage-result.json" ]; then
+            echo "file=$RUNNER_TEMP/result/triage-result.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "file=" >> "$GITHUB_OUTPUT"
+          fi
+          echo "present=${HAS_APP_KEY}" >> "$GITHUB_OUTPUT"
 
       - name: Mint minimal lyjw131[bot] token
         id: app
-        if: steps.download.outcome == 'success' && steps.check_key.outputs.present == 'true'
+        if: steps.prep.outputs.file != '' && steps.prep.outputs.present == 'true'
         continue-on-error: true
         uses: actions/create-github-app-token@v3
         with:
@@ -181,5 +276,6 @@ jobs:
         if: steps.app.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          ARTIFACT_FILE: ${{ steps.prep.outputs.file }}
         run: |
-          node .t3-intake/scripts/intake-publish.ts --in "$RUNNER_TEMP/result/triage-result.json"
+          node .t3-intake/scripts/intake-publish.ts --in "$ARTIFACT_FILE"
