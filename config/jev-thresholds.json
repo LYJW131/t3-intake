@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "model": "jev-1.14.0",
+  "endpoint": "https://api.typesafe.ai/v1/systemone",
+  "timeoutMs": 30000,
+  "thresholds": {
+    "harm": { "low": 0.4, "high": 0.8 },
+    "missingInfo": { "low": 0.4, "high": 0.8 },
+    "forkPatch": { "low": 0.4, "high": 0.8 },
+    "deepT3": { "low": 0.4, "high": 0.8 }
+  }
+}

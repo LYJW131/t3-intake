@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "policy": {
+    "agentMayProposeBlockOnly": true,
+    "humanApprovalRequiredForBlocking": true,
+    "notes": "Three-tier contributor trust registry (blocked / extraCare / watched). Agents may only propose additions; lyjw approves updates."
+  },
+  "maintainers": ["LYJW131"],
+  "bots": ["lyjw131[bot]"],
+  "tiers": {
+    "blocked": [],
+    "extraCare": [],
+    "watched": []
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "_comment": "Copy to config/repos.local.json (gitignored) to bind host-specific T3 project IDs and coordinator thread IDs.",
+  "dispatcherThreadId": "mcp:<dispatcher-thread-uuid>",
+  "repos": {
+    "AMDL-Web/apple-music-downloader": {
+      "projectId": "<t3-project-id>"
+    },
+    "LYJW131/ringo": {
+      "projectId": "<t3-project-id>"
+    },
+    "LYJW131/mygo-music-apple-music": {
+      "projectId": "<t3-project-id>"
+    },
+    "LYJW131/lyjwpage": {
+      "projectId": "<t3-project-id>",
+      "coordinatorThreadId": "mcp:<lyjwpage-coordinator-thread-uuid>"
+    }
+  }
+}

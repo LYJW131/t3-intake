@@ -1,0 +1,24 @@
+{
+  "name": "t3-intake",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Reusable GitHub Issues intake orchestration (Layer 0.5 Jev triage + Layer 1 Actions outpost + Layer 2 T3 router)",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "packageManager": "pnpm@10.14.0",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "triage": "node scripts/intake-triage.ts",
+    "publish": "node scripts/intake-publish.ts",
+    "calibrate": "node scripts/jev-calibrate.ts",
+    "check:privacy": "node scripts/privacy-check.ts",
+    "check": "pnpm run typecheck && pnpm test && pnpm run check:privacy"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.3"
+  }
+}

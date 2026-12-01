@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "bot": {
+    "login": "lyjw131[bot]",
+    "appId": 5201294,
+    "clientId": "Iv23liSmKTDKh0bxIfzB"
+  },
+  "defaults": {
+    "ingress": ["github-issues"],
+    "replyGate": "ask-info-auto",
+    "forkPolicy": "actions-then-human",
+    "maxAutoTurns": 5,
+    "maxConcurrentActive": 2,
+    "coalesceWindowSeconds": 90,
+    "bookmarkFallbackIntervalMinutes": 30,
+    "maxClarifyQuestions": 2
+  },
+  "repos": {
+    "AMDL-Web/apple-music-downloader": {
+      "alias": "amdl",
+      "pilotWave": 1,
+      "enabled": true,
+      "defaultBranch": "main",
+      "routeMode": "worktree",
+      "disallowDirectWorktree": false,
+      "replyGate": "ask-info-auto",
+      "forkPolicy": "actions-then-human",
+      "maxAutoTurns": 5,
+      "enableReadonlyReview": true,
+      "enableSandboxExec": true,
+      "notes": "Phase 1 pilot: Apple Music downloader CLI/web project"
+    },
+    "LYJW131/ringo": {
+      "alias": "ringo",
+      "pilotWave": 1,
+      "enabled": true,
+      "defaultBranch": "main",
+      "routeMode": "worktree",
+      "disallowDirectWorktree": false,
+      "replyGate": "ask-info-auto",
+      "forkPolicy": "actions-then-human",
+      "maxAutoTurns": 5,
+      "enableReadonlyReview": true,
+      "enableSandboxExec": true,
+      "notes": "Phase 1 pilot: Ringo"
+    },
+    "LYJW131/mygo-music-apple-music": {
+      "alias": "mygomusic-am",
+      "pilotWave": 1,
+      "enabled": true,
+      "defaultBranch": "main",
+      "routeMode": "worktree",
+      "disallowDirectWorktree": false,
+      "replyGate": "ask-info-auto",
+      "forkPolicy": "actions-then-human",
+      "maxAutoTurns": 5,
+      "enableReadonlyReview": true,
+      "enableSandboxExec": true,
+      "notes": "Phase 1 pilot: Apple Music plugin only (scoped to mygo-music-apple-music)"
+    },
+    "LYJW131/lyjwpage": {
+      "alias": "lyjwpage",
+      "pilotWave": 2,
+      "enabled": true,
+      "defaultBranch": "main",
+      "routeMode": "coordinator",
+      "disallowDirectWorktree": true,
+      "coordinatorThreadEnv": "T3_LYJWPAGE_COORDINATOR_THREAD_ID",
+      "replyGate": "ask-info-auto",
+      "forkPolicy": "actions-then-human",
+      "maxAutoTurns": 5,
+      "enableReadonlyReview": true,
+      "enableSandboxExec": false,
+      "notes": "Phase 2 pilot: MUST forward to dedicated lyjwpage coordinator thread; never open a direct worktree thread"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+state/
+config/*.local.json
+.env
+.env.*
+coverage/
+.tmp/
+*.log

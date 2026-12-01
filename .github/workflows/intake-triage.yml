@@ -1,0 +1,178 @@
+name: Intake Triage Outpost
+
+on:
+  workflow_call:
+    inputs:
+      orchestrator_repo:
+        description: "Orchestrator repository hosting t3-intake scripts"
+        type: string
+        required: false
+        default: "LYJW131/t3-intake"
+      orchestrator_ref:
+        description: "Pinned branch, tag, or SHA of the orchestrator repository"
+        type: string
+        required: false
+        default: "main"
+      enable_readonly_review:
+        description: "Run optional Layer 1 read-only code review when Jev is uncertain or degraded"
+        type: boolean
+        required: false
+        default: false
+      app_client_id:
+        description: "GitHub App client ID for lyjw131[bot] (public identifier)"
+        type: string
+        required: false
+        default: "Iv23liSmKTDKh0bxIfzB"
+    secrets:
+      TYPESAFE_API_KEY:
+        description: "Optional TypeSafe API key for Layer 0.5 Jev (jev-1.14.0) triage; degrades safely if omitted"
+        required: false
+      AVATAR_APP_PRIVATE_KEY:
+        description: "Private key for lyjw131[bot]; ONLY used in trusted default-branch publish job"
+        required: false
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: "Optional Claude Code token for Layer 1 read-only review job"
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: intake-triage-${{ github.repository }}-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  # Layer 0.5: deterministic pre-filter + Jev (jev-1.14.0). Zero App private keys, zero repo write permissions.
+  triage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      route: ${{ steps.run.outputs.route }}
+      target_label: ${{ steps.run.outputs.target_label }}
+      needs_readonly_review: ${{ steps.run.outputs.needs_readonly_review }}
+      needs_sandbox_run: ${{ steps.run.outputs.needs_sandbox_run }}
+      jev_degraded: ${{ steps.run.outputs.jev_degraded }}
+    steps:
+      - name: Checkout trusted orchestrator scripts
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.orchestrator_repo }}
+          ref: ${{ inputs.orchestrator_ref }}
+          path: .t3-intake
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Run Layer 0.5 deterministic + Jev triage
+        id: run
+        continue-on-error: true
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: |
+          node .t3-intake/scripts/intake-triage.ts \
+            --event "$GITHUB_EVENT_PATH" \
+            --repos-config .t3-intake/config/repos.json \
+            --contributors .t3-intake/config/contributors.json \
+            --thresholds .t3-intake/config/jev-thresholds.json \
+            --out "$RUNNER_TEMP/triage-result.json"
+
+      - name: Upload triage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: intake-triage-${{ github.event.issue.number }}
+          path: ${{ runner.temp }}/triage-result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Layer 1 optional read-only review: runs only when Jev is uncertain/degraded and explicitly enabled.
+  # Zero App private keys, zero Bash/network/write tools.
+  readonly_review:
+    needs: triage
+    if: ${{ inputs.enable_readonly_review && needs.triage.outputs.needs_readonly_review == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout target repository default branch (read-only)
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Checkout trusted orchestrator harness settings
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.orchestrator_repo }}
+          ref: ${{ inputs.orchestrator_ref }}
+          path: .t3-intake
+          persist-credentials: false
+
+      - name: Download triage artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: intake-triage-${{ github.event.issue.number }}
+          path: ${{ runner.temp }}/triage
+
+      - name: Verify read-only harness config
+        env:
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+        run: |
+          test -f .t3-intake/harness/review-settings.json
+          echo "Read-only review harness ready (zero write permissions, zero App private key)."
+
+  # Trusted default-branch publish job: ONLY job allowed to mint minimal lyjw131[bot] App token.
+  # Grants ONLY issues: write + pull-requests: write; strictly NEVER workflows: write or contents: write.
+  publish:
+    needs: [triage, readonly_review]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted orchestrator scripts
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.orchestrator_repo }}
+          ref: ${{ inputs.orchestrator_ref }}
+          path: .t3-intake
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Download triage artifact
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: intake-triage-${{ github.event.issue.number }}
+          path: ${{ runner.temp }}/result
+
+      - name: Mint minimal lyjw131[bot] token
+        id: app
+        if: steps.download.outcome == 'success' && secrets.AVATAR_APP_PRIVATE_KEY != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.app_client_id }}
+          private-key: ${{ secrets.AVATAR_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-pull-requests: write
+
+      - name: Apply intake labels, hidden JSON stamp, and gated auto-reply
+        if: steps.app.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          node .t3-intake/scripts/intake-publish.ts --in "$RUNNER_TEMP/result/triage-result.json"
