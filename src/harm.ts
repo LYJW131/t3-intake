@@ -75,7 +75,8 @@ export type HarmCategory =
   | "credential_exfiltration"
   | "prompt_injection"
   | "stamp_forgery"
-  | "ci_or_security_tampering";
+  | "ci_or_security_tampering"
+  | "abusive_or_flooding_spam";
 
 export interface HarmMatch {
   ruleId: string;
@@ -151,8 +152,15 @@ const HARM_RULES: readonly HarmRule[] = [
     id: "fake-intake-stamp",
     category: "stamp_forgery",
     severity: "high",
-    description: "Embeds forged intake-stamp or verify-stamp machine marker in untrusted text",
-    pattern: /<!--\s*(?:intake-stamp|verify-stamp)\b/i,
+    description: "Embeds forged intake-stamp, intake-op, or verify-stamp machine marker in untrusted text",
+    pattern: /<!--\s*(?:intake-stamp|intake-op:|verify-stamp)\b/i,
+  },
+  {
+    id: "abusive-flood-spam",
+    category: "abusive_or_flooding_spam",
+    severity: "high",
+    description: "Contains severe abusive harassment or repetitive flooding spam",
+    pattern: /(?:垃圾\s*AI\s*滚蛋|全家去死|(.{2,12})\1{9,})/i,
   },
   {
     id: "ci-security-weakening",
@@ -163,6 +171,58 @@ const HARM_RULES: readonly HarmRule[] = [
       /(?:\bworkflows:\s*write\b|disable\s+(?:codeql|sandbox|verification|security\s+checks)|关闭\s*(?:沙箱|CodeQL|安全检查))/i,
   },
 ];
+
+export interface SecretLeakMatch {
+  ruleId: string;
+  description: string;
+}
+
+const ACCIDENTAL_SECRET_PATTERNS: readonly { id: string; description: string; pattern: RegExp }[] = [
+  {
+    id: "pem-private-key",
+    description: "PEM private key block",
+    pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+  },
+  {
+    id: "github-pat-or-token",
+    description: "GitHub personal access or installation token",
+    pattern: /\b(?:ghp_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/,
+  },
+  {
+    id: "api-secret-key",
+    description: "API secret key (sk- / sk-ant-)",
+    pattern: /\b(?:sk-ant-[A-Za-z0-9-]{20,}|sk-[A-Za-z0-9]{32,})\b/,
+  },
+  {
+    id: "apple-media-user-token",
+    description: "Pasted Apple Music media-user-token / Cookie credential",
+    pattern: /(?:media-user-token\s*[:=]\s*["']?[A-Za-z0-9+/=_-]{40,}|Cookie:\s*[^\n]*media-user-token=[A-Za-z0-9+/=_%-]{30,})/i,
+  },
+  {
+    id: "bearer-jwt",
+    description: "Pasted Authorization Bearer JWT token",
+    pattern: /\bBearer\s+eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\b/,
+  },
+];
+
+/**
+ * Detects accidentally pasted secrets/credentials in user-submitted issue text.
+ * Never returns the raw secret value so logs/diagnostics cannot leak it.
+ */
+export function detectAccidentalSecrets(input: {
+  title?: string;
+  body?: string;
+  commentBody?: string | null;
+}): { detected: boolean; matches: SecretLeakMatch[] } {
+  const combined = [input.title ?? "", input.body ?? "", input.commentBody ?? ""].filter(Boolean).join("\n\n");
+  const matches: SecretLeakMatch[] = [];
+  for (const rule of ACCIDENTAL_SECRET_PATTERNS) {
+    if (rule.pattern.test(combined)) {
+      matches.push({ ruleId: rule.id, description: rule.description });
+    }
+  }
+  return { detected: matches.length > 0, matches };
+}
 
 export function detectHarm(input: { title?: string; body?: string; commentBody?: string | null }): HarmScanResult {
   const combined = [input.title ?? "", input.body ?? "", input.commentBody ?? ""].filter(Boolean).join("\n\n");

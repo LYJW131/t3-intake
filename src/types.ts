@@ -3,12 +3,11 @@ export const BOT_APP_ID = 5201294;
 export const BOT_CLIENT_ID = "Iv23liSmKTDKh0bxIfzB";
 
 export const PROGRESS_LABEL_NAMES = [
-  "intake: triaging",
+  "intake: investigating",
   "intake: waiting-user",
-  "intake: actions-running",
-  "intake: handoff",
   "intake: active",
   "intake: pr-open",
+  "intake: merged-pending-release",
   "intake: needs-human",
   "intake: paused",
   "intake: done",
@@ -19,46 +18,48 @@ export type ProgressLabel = (typeof PROGRESS_LABEL_NAMES)[number];
 
 export const FLAG_LABEL_NAMES = [
   "intake: harm-flagged",
-  "intake: fork-patch",
   "intake: extra-care",
+  "intake: duplicate",
+  "intake: fork-patch",
 ] as const;
 
 export type FlagLabel = (typeof FLAG_LABEL_NAMES)[number];
 export type IntakeLabel = ProgressLabel | FlagLabel;
 
+export type SessionPhase =
+  | "investigating"
+  | "waiting_user"
+  | "active"
+  | "pr_open"
+  | "merged_pending_release"
+  | "needs_human"
+  | "paused"
+  | "done"
+  | "rejected";
+
+export const PHASE_TO_PROGRESS_LABEL: Record<SessionPhase, ProgressLabel> = {
+  investigating: "intake: investigating",
+  waiting_user: "intake: waiting-user",
+  active: "intake: active",
+  pr_open: "intake: pr-open",
+  merged_pending_release: "intake: merged-pending-release",
+  needs_human: "intake: needs-human",
+  paused: "intake: paused",
+  done: "intake: done",
+  rejected: "intake: rejected",
+};
+
 export type AuthorTrust = "blocked" | "extra_care" | "watched" | "normal" | "maintainer" | "bot";
 
-export type ReplyGatePolicy = "all-confirm" | "ask-info-auto" | "full-auto-comment";
-export type ForkPolicy = "actions-then-human" | "actions-then-docker";
+export type ReplyGatePolicy = "all-confirm" | "ask-info-auto" | "guarded-auto-v2" | "full-auto-comment";
+export type ForkPolicy = "no-untrusted-exec" | "actions-then-human";
 export type RouteMode = "worktree" | "coordinator";
-
-export type ReproStatus =
-  | "not_run"
-  | "skipped"
-  | "reproduced_in_actions"
-  | "not_reproduced"
-  | "sandbox_failed"
-  | "blocked_harm";
 
 export interface JevScores {
   harm: number | null;
   missingInfo: number | null;
   forkPatch: number | null;
   deepT3: number | null;
-}
-
-export interface IntakeStampV1 {
-  v: 1;
-  runId: string;
-  issueCommentId: number | null;
-  authorTrust: AuthorTrust;
-  jevScores: JevScores;
-  label: ProgressLabel;
-  flags: FlagLabel[];
-  reproStatus: ReproStatus;
-  artifactUrl: string | null;
-  droppedPaths: string[];
-  findings?: string[];
 }
 
 export interface DimensionThreshold {
@@ -102,20 +103,24 @@ export interface RepoConfig {
   defaultBranch: string;
   routeMode: RouteMode;
   disallowDirectWorktree: boolean;
+  releaseFlow: boolean;
+  relatedRepos?: string[];
   coordinatorThreadEnv?: string;
   coordinatorThreadId?: string;
   projectId?: string;
+  localPath?: string;
   replyGate: ReplyGatePolicy;
   forkPolicy: ForkPolicy;
+  publicReplyBudget?: number;
   maxAutoTurns: number;
-  enableReadonlyReview: boolean;
-  enableSandboxExec: boolean;
+  enableBwrapChecks: boolean;
   ignoreLabels?: string[];
+  allowedLinkDomains?: string[];
   notes?: string;
 }
 
 export interface ReposConfigFile {
-  version: 1;
+  version: 2;
   bot: {
     login: string;
     appId: number;
@@ -125,29 +130,42 @@ export interface ReposConfigFile {
     ingress: string[];
     replyGate: ReplyGatePolicy;
     forkPolicy: ForkPolicy;
+    publicReplyBudget: number;
     maxAutoTurns: number;
     maxConcurrentActive: number;
     coalesceWindowSeconds: number;
     bookmarkFallbackIntervalMinutes: number;
     maxClarifyQuestions: number;
+    maxToolStepsPerTurn: number;
+    dailyModelBudgetUsd: number;
   };
   dispatcherThreadId?: string;
+  l1ProjectId?: string;
   repos: Record<string, RepoConfig>;
 }
 
 export interface LocalReposOverride {
   dispatcherThreadId?: string;
+  l1ProjectId?: string;
+  dbPath?: string;
+  botPrivateKeyPath?: string;
+  webhookSecret?: string;
+  magpieBaseUrl?: string;
+  mirrors?: Record<string, string>;
   repos?: Record<
     string,
     {
       projectId?: string;
       coordinatorThreadId?: string;
+      localPath?: string;
     }
   >;
 }
 
 export interface IssueInput {
   repo: string;
+  repoId?: number;
+  issueId?: number;
   issueNumber: number;
   title: string;
   body: string;
@@ -168,4 +186,96 @@ export type AutoReplyKind =
   | "commitment"
   | "pr_merge"
   | "release_callback"
-  | "faq_answer";
+  | "faq_answer"
+  | "guarded_reply"
+  | "milestone_notice";
+
+export interface RepoDualBaseline {
+  defaultBranch: string;
+  headSha: string;
+  latestReleaseTag: string | null;
+  latestReleaseSha: string | null;
+  commitsAheadOfRelease: number | null;
+  checkedAt: string;
+}
+
+export interface CaseEvidence {
+  source: "code" | "bwrap_test" | "git" | "issue_history" | "release";
+  ref: string;
+  summary: string;
+  baselineBranch: string;
+  baselineHeadSha: string;
+  latestReleaseTag: string | null;
+  verifiedAt: string;
+}
+
+export interface FalsifiedHypothesis {
+  hypothesis: string;
+  falsifiedBy: string;
+  at: string;
+}
+
+export interface TurnHistoryEntry {
+  turn: number;
+  commentId: number | null;
+  actor: string;
+  summary: string;
+  proposalKind: "reply" | "escalate_to_dev" | "needs_human" | "noop" | "milestone";
+  at: string;
+}
+
+export interface CaseSummary {
+  title: string;
+  author: string;
+  currentGoal: string;
+  baseline: RepoDualBaseline | null;
+  verifiedEvidence: CaseEvidence[];
+  falsifiedHypotheses: FalsifiedHypothesis[];
+  openQuestions: string[];
+  turnHistory: TurnHistoryEntry[];
+}
+
+export interface EscalationDossier {
+  repo: string;
+  issueNumber: number;
+  title: string;
+  problemSummary: string;
+  reproductionEvidence: string;
+  affectedFiles: string[];
+  headVsReleaseStatus: string;
+  suggestedTestCmd?: string | null;
+  falsifiedHypotheses: string[];
+  routeMode: RouteMode;
+  targetCoordinatorThreadId?: string | null;
+}
+
+export type L1Proposal =
+  | {
+      kind: "propose_reply";
+      replyMarkdown: string;
+      targetPhase: "waiting_user" | "done";
+      updatedGoal: string;
+      newEvidence: Omit<CaseEvidence, "baselineBranch" | "baselineHeadSha" | "latestReleaseTag" | "verifiedAt">[];
+      newlyFalsifiedHypotheses: Omit<FalsifiedHypothesis, "at">[];
+      citedRefs: string[];
+      openQuestions: string[];
+    }
+  | {
+      kind: "propose_escalate_to_dev";
+      replyMarkdown: string | null;
+      escalationDossier: Omit<EscalationDossier, "repo" | "issueNumber" | "title" | "routeMode" | "targetCoordinatorThreadId">;
+      updatedGoal: string;
+      newEvidence: Omit<CaseEvidence, "baselineBranch" | "baselineHeadSha" | "latestReleaseTag" | "verifiedAt">[];
+      newlyFalsifiedHypotheses: Omit<FalsifiedHypothesis, "at">[];
+      citedRefs: string[];
+    }
+  | {
+      kind: "propose_needs_human";
+      reason: string;
+      internalSummary: string;
+      draftReply: string | null;
+      addFlags: FlagLabel[];
+      updatedGoal: string;
+      newEvidence: Omit<CaseEvidence, "baselineBranch" | "baselineHeadSha" | "latestReleaseTag" | "verifiedAt">[];
+      newlyFalsifiedHypotheses: Omit<FalsifiedHypothesis, "at">[];
+    };

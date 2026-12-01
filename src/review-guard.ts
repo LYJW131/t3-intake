@@ -29,7 +29,12 @@ export function realPath(target: string, depth = 0): string {
     return fs.realpathSync(target);
   } catch {
     if (depth > 40) return target;
-    const link = fs.lstatSync(target, { throwIfNoEntry: false });
+    let link: fs.Stats | undefined;
+    try {
+      link = fs.lstatSync(target, { throwIfNoEntry: false });
+    } catch {
+      return target;
+    }
     if (link?.isSymbolicLink()) {
       return realPath(path.resolve(path.dirname(target), fs.readlinkSync(target)), depth + 1);
     }
@@ -55,8 +60,10 @@ export function readAllowed(roots: readonly string[], target: string): boolean {
 export function filterGrepOutput(text: string, searchDir: string): { text: string; dropped: number } {
   let dropped = 0;
   const kept = text.split("\n").filter((line) => {
-    const prefixes = [...line.matchAll(/[:-]\d+[:-]/g)].map((match) => line.slice(0, match.index));
-    if (!prefixes.some((prefix) => prefix && forbiddenRead(path.resolve(searchDir, prefix)))) return true;
+    const firstMatch = /^([^:\0]+?)[:-]\d+[:-]/.exec(line);
+    const prefix = firstMatch?.[1];
+    if (!prefix || prefix.length > 260) return true;
+    if (!forbiddenRead(path.resolve(searchDir, prefix))) return true;
     dropped += 1;
     return false;
   });

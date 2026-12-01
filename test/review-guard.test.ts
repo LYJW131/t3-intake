@@ -53,6 +53,12 @@ test("filterGrepOutput drops matches coming from forbidden files like .env or gh
     "src/router.ts:12:export function planRouteAction() {",
     "docs/guide.md:5:hello",
   ]);
+
+  // Regression: long lines containing ISO timestamps (e.g. :08:) must never trigger ENAMETOOLONG in lstat
+  const longJsonLine = `internal/client/test.go:20:${"x".repeat(320)}"started_at":"2026-11-02T08:00:00Z"`;
+  const longFiltered = filterGrepOutput(longJsonLine, searchDir);
+  assert.equal(longFiltered.dropped, 0);
+  assert.equal(longFiltered.text, longJsonLine);
 });
 
 test("sanitizeReviewVerdict validates schema and strips @mentions and HTML comments", () => {

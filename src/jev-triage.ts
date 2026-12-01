@@ -296,6 +296,16 @@ export interface AutoReplyDecision {
 }
 
 const ASK_INFO_AUTO_ALLOWED = new Set<AutoReplyKind>(["ack", "clarify", "diagnostic_summary"]);
+const GUARDED_AUTO_V2_ALLOWED = new Set<AutoReplyKind>([
+  "ack",
+  "clarify",
+  "diagnostic_summary",
+  "faq_answer",
+  "technical_conclusion",
+  "guarded_reply",
+  "milestone_notice",
+  "release_callback",
+]);
 
 export function canAutoReply(
   kind: AutoReplyKind,
@@ -323,7 +333,16 @@ export function canAutoReply(
       reason: `Reply kind ${kind} requires maintainer approval under ask-info-auto.`,
     };
   }
-  // full-auto-comment still forbids unauthorized PR merge or release callbacks
+  if (policy === "guarded-auto-v2") {
+    if (kind === "pr_merge" || kind === "commitment") {
+      return { kind, allowed: false, reason: `Reply kind ${kind} is never auto-authorized under guarded-auto-v2.` };
+    }
+    if (GUARDED_AUTO_V2_ALLOWED.has(kind)) {
+      return { kind, allowed: true, reason: `Allowed via dual-layer Outbound Guard under guarded-auto-v2 (${kind}).` };
+    }
+    return { kind, allowed: false, reason: `Reply kind ${kind} requires maintainer approval.` };
+  }
+  // full-auto-comment still forbids unauthorized PR merge or commitments
   if (kind === "pr_merge" || kind === "release_callback") {
     return { kind, allowed: false, reason: `Reply kind ${kind} always requires human approval.` };
   }
@@ -449,14 +468,14 @@ export function evaluateTriage(input: TriageEvaluationInput): TriageDecision {
     };
   }
 
-  // 4. Jev degraded/failed OR harm uncertain OR medium static harm -> degrade safely into Layer 1 read-only review.
+  // 4. Jev degraded/failed OR harm uncertain OR medium static harm -> degrade safely into Layer 1 investigation.
   if (jevDegraded || harmBand === "uncertain" || harmScan.flagged) {
     if (jevDegraded) reasons.push(`Jev degraded (${jevError ?? "unknown"}); falling back to Layer 1 read-only review.`);
     if (harmBand === "uncertain") reasons.push(`Jev harm score ${scores.harm?.toFixed(2)} is in uncertain band.`);
     if (harmScan.flagged) reasons.push(`Medium static harm pattern matched: ${harmScan.matches.map((m) => m.ruleId).join(", ")}.`);
     return {
       route: "readonly_review",
-      targetLabel: "intake: triaging",
+      targetLabel: "intake: investigating",
       flags: [...flags],
       needsReadonlyReview: true,
       needsSandboxRun: false,
@@ -474,7 +493,7 @@ export function evaluateTriage(input: TriageEvaluationInput): TriageDecision {
   const forkPatchBand = classifyProbability(scores.forkPatch, thresholds.thresholds.forkPatch);
   const deepT3Band = classifyProbability(scores.deepT3, thresholds.thresholds.deepT3);
 
-  // 5. External fork patch -> enforce actions-then-human isolated sandbox run.
+  // 5. External fork patch -> v2 never executes external untrusted code; escalate to needs-human after static inspection.
   if (forkHint.detected || forkPatchBand === "high") {
     flags.add("intake: fork-patch");
     if (forkPatchBand === "high") {
@@ -482,7 +501,7 @@ export function evaluateTriage(input: TriageEvaluationInput): TriageDecision {
     }
     return {
       route: "sandbox_fork",
-      targetLabel: "intake: actions-running",
+      targetLabel: "intake: needs-human",
       flags: [...flags],
       needsReadonlyReview: false,
       needsSandboxRun: true,
@@ -515,12 +534,12 @@ export function evaluateTriage(input: TriageEvaluationInput): TriageDecision {
     };
   }
 
-  // 7. Uncertain on forkPatch / missingInfo / deepT3 -> Layer 1 read-only review against repo code.
+  // 7. Uncertain on forkPatch / missingInfo / deepT3 -> Layer 1 investigation against repo code.
   if (forkPatchBand === "uncertain" || missingInfoBand === "uncertain" || deepT3Band === "uncertain") {
     reasons.push("One or more Jev triage dimensions fell in the uncertain band; routing to Layer 1 read-only review.");
     return {
       route: "readonly_review",
-      targetLabel: "intake: triaging",
+      targetLabel: "intake: investigating",
       flags: [...flags],
       needsReadonlyReview: true,
       needsSandboxRun: false,
@@ -558,7 +577,7 @@ export function evaluateTriage(input: TriageEvaluationInput): TriageDecision {
       reasons.push("Routing prospective handoff through Layer 1 read-only code review to verify premises and collect file findings.");
       return {
         route: "readonly_review",
-        targetLabel: "intake: triaging",
+        targetLabel: "intake: investigating",
         flags: [...flags],
         needsReadonlyReview: true,
         needsSandboxRun: false,
@@ -573,7 +592,7 @@ export function evaluateTriage(input: TriageEvaluationInput): TriageDecision {
     }
     return {
       route: "handoff",
-      targetLabel: "intake: handoff",
+      targetLabel: "intake: active",
       flags: [...flags],
       needsReadonlyReview: false,
       needsSandboxRun: false,
