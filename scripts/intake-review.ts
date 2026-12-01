@@ -14,7 +14,7 @@ import {
 } from "../src/gemini.ts";
 import { cleanText, cut, quote, wrapUntrustedExternalInput } from "../src/harm.ts";
 import { canAutoReply } from "../src/jev-triage.ts";
-import { loadRepoContext } from "../src/repo-context.ts";
+import { resolveRepoContext } from "../src/repo-context.ts";
 import {
   REVIEW_VERDICT_SCHEMA,
   filterGrepOutput,
@@ -509,11 +509,13 @@ export async function runReadonlyReviewCli(
   }
   const orchestratorRoot =
     values["orchestrator-root"] || (reposConfigPath ? path.resolve(path.dirname(reposConfigPath), "..") : process.cwd());
-  const repoContext = loadRepoContext({
+  const resolvedContext = resolveRepoContext({
     alias: repoAlias,
     orchestratorRoot,
     targetRepoRoot: path.resolve(values.cwd),
   });
+  const repoContext = resolvedContext.content;
+  artifact.contextSource = resolvedContext.source;
 
   const provider = env.GEMINI_API_KEY && !env.GOOGLE_APPLICATION_CREDENTIALS ? "google" : values.provider;
   const piResult = await runPiReadonlyReview({

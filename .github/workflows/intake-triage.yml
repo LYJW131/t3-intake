@@ -116,6 +116,7 @@ jobs:
         id: run
         continue-on-error: true
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           GOOGLE_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
           GCP_PROJECT_ID: ${{ inputs.gcp_project_id }}
           GCP_LOCATION: ${{ inputs.gcp_location }}

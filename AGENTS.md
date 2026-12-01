@@ -17,6 +17,7 @@ Rules for agents developing or maintaining `t3-intake`.
    - Least privilege + concurrency cap (`maxConcurrentActive`) + single-issue 5-turn circuit breaker.
 6. **Coordinator boundary**: Repositories configured with `routeMode: "coordinator"` (such as `LYJW131/lyjwpage`) must forward intake handoffs and follow-ups to their designated coordinator thread; never launch direct worktree threads for them.
 7. **Public repository hygiene**: This repository is public so public pilot repos can call its reusable workflows. Never commit local absolute paths, private LAN/Tailscale IPs, secrets/tokens, `state/intake-state.json`, `config/*.local.json`, or real internal T3 `mcp:<uuid>` thread IDs. Run `pnpm run check:privacy` before every commit/push.
+8. **Configuration ownership boundary**: Central security gates (`config/repos.json`), contributor trust (`config/contributors.json`), reusable workflows, and regression evals (`evals/triage-dataset.json`) stay in `t3-intake`. Business-repo architecture cards belong in each target repository's default-branch `.github/intake-context.md` (read-only from default branch, overriding any transitional `config/repo-contexts/<alias>.md` fallback). When a pilot repository is onboarded in Phase 1, migrate its card to `.github/intake-context.md` and remove its central fallback copy from `config/repo-contexts/`.
 
 ## Verification Commands
 

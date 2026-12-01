@@ -23,7 +23,11 @@ import {
   evaluateTriage,
   type TriageDecision,
 } from "../src/jev-triage.ts";
-import { loadRepoContext } from "../src/repo-context.ts";
+import {
+  fetchDefaultBranchRepoContext,
+  resolveRepoContext,
+  type RepoContextSource,
+} from "../src/repo-context.ts";
 import {
   type ContributorRegistry,
   type IntakeStampV1,
@@ -40,6 +44,7 @@ export interface TriageArtifact {
   replyGate: ReplyGatePolicy;
   triageBackend: DecisionTriageResult["backend"];
   clarifyModel: string | null;
+  contextSource?: RepoContextSource;
   decision: TriageDecision;
   stamp: IntakeStampV1;
   suggestedComment: string | null;
@@ -72,9 +77,14 @@ function defaultSuggestedComment(decision: TriageDecision): string | null {
   return null;
 }
 
-function parseIssueFromGithubEvent(eventPath: string): IssueInput | null {
+interface ParsedGithubEvent {
+  issue: IssueInput;
+  defaultBranch: string | null;
+}
+
+function parseIssueFromGithubEvent(eventPath: string): ParsedGithubEvent | null {
   const payload = JSON.parse(fs.readFileSync(eventPath, "utf8")) as {
-    repository?: { full_name?: string };
+    repository?: { full_name?: string; default_branch?: string };
     issue?: {
       number?: number;
       title?: string;
@@ -94,17 +104,20 @@ function parseIssueFromGithubEvent(eventPath: string): IssueInput | null {
   const issue = payload.issue;
   if (!repo || !issue?.number || !issue.user?.login) return null;
   return {
-    repo,
-    issueNumber: issue.number,
-    title: issue.title ?? "",
-    body: issue.body ?? "",
-    author: issue.user.login,
-    authorAssociation: issue.author_association,
-    commentId: payload.comment?.id ?? null,
-    commentBody: payload.comment?.body ?? null,
-    commentAuthor: payload.comment?.user?.login ?? null,
-    existingLabels: (issue.labels ?? []).map((l) => l.name ?? "").filter(Boolean),
-    createdAt: issue.created_at,
+    defaultBranch: payload.repository?.default_branch ?? null,
+    issue: {
+      repo,
+      issueNumber: issue.number,
+      title: issue.title ?? "",
+      body: issue.body ?? "",
+      author: issue.user.login,
+      authorAssociation: issue.author_association,
+      commentId: payload.comment?.id ?? null,
+      commentBody: payload.comment?.body ?? null,
+      commentAuthor: payload.comment?.user?.login ?? null,
+      existingLabels: (issue.labels ?? []).map((l) => l.name ?? "").filter(Boolean),
+      createdAt: issue.created_at,
+    },
   };
 }
 
@@ -115,6 +128,7 @@ async function runDecisionCascade(
     googleAuth: GoogleAuthConfig;
     thresholds: JevThresholdsConfig;
     typesafeApiKey?: string;
+    repoContext?: string | null;
   },
 ): Promise<DecisionTriageResult> {
   if (options.skipModel) {
@@ -138,7 +152,7 @@ async function runDecisionCascade(
 
   // 2. Primary keyless OIDC path (Vertex AI WIF) / fallback: gemini-4-hydrogen structured JSON triage
   if (hasGoogleAuth(options.googleAuth)) {
-    const hydrogenRes = await callHydrogenStructuredTriage(issue, options.googleAuth);
+    const hydrogenRes = await callHydrogenStructuredTriage(issue, options.googleAuth, options.repoContext);
     if (hydrogenRes.ok) return hydrogenRes;
     if (hydrogenRes.error) errors.push(hydrogenRes.error);
   }
@@ -177,11 +191,12 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
     return 2;
   }
 
-  const issue = parseIssueFromGithubEvent(values.event);
-  if (!issue) {
+  const parsedEvent = parseIssueFromGithubEvent(values.event);
+  if (!parsedEvent) {
     console.error("Event payload does not contain a valid GitHub issue.");
     return 2;
   }
+  const { issue, defaultBranch: eventDefaultBranch } = parsedEvent;
 
   const reposConfig = JSON.parse(fs.readFileSync(values["repos-config"], "utf8")) as ReposConfigFile;
   const contributors = JSON.parse(fs.readFileSync(values.contributors, "utf8")) as ContributorRegistry;
@@ -215,7 +230,26 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
   }
   const replyGate: ReplyGatePolicy = repoConfig?.replyGate ?? reposConfig.defaults.replyGate;
   const orchestratorRoot = path.resolve(path.dirname(values["repos-config"]), "..");
-  const repoContext = loadRepoContext({ alias: repoConfig?.alias, orchestratorRoot });
+  const defaultBranch = eventDefaultBranch || repoConfig?.defaultBranch || null;
+
+  // Lightweight Layer 0.5 single-file fetch of default-branch `.github/intake-context.md` (no repo checkout).
+  // Degrades cleanly to orchestrator fallback card if absent or unreachable.
+  const fetchedRepoCard =
+    !values["skip-jev"] && defaultBranch
+      ? await fetchDefaultBranchRepoContext({
+          repo: issue.repo,
+          defaultBranch,
+          githubToken: env.GITHUB_TOKEN || env.GH_TOKEN || null,
+          apiBaseUrl: env.GITHUB_API_URL || undefined,
+        })
+      : null;
+
+  const resolvedContext = resolveRepoContext({
+    alias: repoConfig?.alias,
+    orchestratorRoot,
+    repoContextOverride: fetchedRepoCard,
+  });
+  const repoContext = resolvedContext.content;
 
   const googleAuth: GoogleAuthConfig = {
     accessToken: env.GOOGLE_ACCESS_TOKEN,
@@ -231,6 +265,7 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
     googleAuth,
     thresholds,
     typesafeApiKey: env.TYPESAFE_API_KEY,
+    repoContext,
   });
 
   const decision = evaluateTriage({
@@ -292,6 +327,7 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
     replyGate,
     triageBackend: triageRes.backend,
     clarifyModel,
+    contextSource: resolvedContext.source,
     decision,
     stamp,
     suggestedComment,
@@ -317,7 +353,7 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
   }
 
   console.log(
-    `Triage completed for ${quote(`${issue.repo}#${issue.issueNumber}`)}: backend=${quote(triageRes.backend)}, clarifyModel=${quote(clarifyModel)}, route=${quote(decision.route)}, label=${quote(decision.targetLabel)}, flags=${quote(decision.flags)}, degraded=${decision.jevDegraded}`,
+    `Triage completed for ${quote(`${issue.repo}#${issue.issueNumber}`)}: backend=${quote(triageRes.backend)}, clarifyModel=${quote(clarifyModel)}, contextSource=${quote(resolvedContext.source)}, route=${quote(decision.route)}, label=${quote(decision.targetLabel)}, flags=${quote(decision.flags)}, degraded=${decision.jevDegraded}`,
   );
   return 0;
 }

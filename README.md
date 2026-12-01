@@ -4,8 +4,8 @@ Reusable GitHub Issues intake orchestration repository for a four-stage external
 
 ```text
 GitHub Issues & Comments
-  -> Layer 0.5: Deterministic Pre-filter + Jev (jev-1.14.0) 4-dim Fast Triage (~1-5s)
-  -> Layer 1:   GitHub Actions Isolated Outpost (zero-secret triage / optional read-only review / isolated fork sandbox)
+  -> Layer 0.5: Pre-triage Ignore Gate + Deterministic Harm + Keyless GCP WIF Gemini (`gemini-4-hydrogen` / `gemini-decision-1`) (~2-6s)
+  -> Layer 1:   GitHub Actions Isolated Outpost (zero-secret triage / Pi SDK read-only code review / isolated fork sandbox)
   -> State Bus: lyjw131[bot] Mutually-Exclusive `intake: *` Labels + Hidden `<!-- intake-stamp {...} -->` JSON
   -> Layer 2:   T3 Code Deep Maintainer (Webhook HMAC + 90s Coalesce + 30m Bookmark Fallback + Worktree / Coordinator Router)
 ```
@@ -39,7 +39,9 @@ GitHub Issues & Comments
 | `src/stamp.ts` | `<!-- intake-stamp {...} -->` serializer, strict v1 validator, trusted-bot extractor |
 | `src/labels.ts` | `intake: *` progress/flag label specs, mutually exclusive idempotent sync planner, transition validator |
 | `src/router.ts` | Layer 2 T3 router state machine (`intake-state.json` Bookmark cursors, confirm-write `ok:true`, 5-turn circuit breaker, coordinator routing, concurrency lock) |
+| `src/repo-context.ts` | Default-branch `.github/intake-context.md` loader (Layer 0.5 GitHub Contents API + Layer 1 read-only checkout) with transitional orchestrator fallback |
 | `scripts/intake-triage.ts` | CLI entry point for Layer 0.5 Actions triage job |
+| `scripts/intake-review.ts` | CLI entry point for Layer 1 Pi SDK read-only codebase review (`read`/`grep`/`find`/`ls` + `submit_review`) |
 | `scripts/intake-publish.ts` | CLI entry point for trusted default-branch `publish` job (`lyjw131[bot]`) |
 | `scripts/jev-calibrate.ts` | Threshold calibration tool against `evals/triage-dataset.json` |
 | `scripts/privacy-check.ts` | Pre-publish scanner guarding against leaked local paths, secrets, internal UUIDs, or `workflows: write` |
@@ -60,10 +62,25 @@ pnpm run check:privacy  # Verify zero secrets, local paths, or internal UUIDs
 pnpm run calibrate --offline
 ```
 
+## Configuration Ownership & Repo Context Boundary
+
+Configuration is intentionally split between the central `t3-intake` control plane and each pilot business repository:
+
+- **Owned by `t3-intake` (central control plane)**:
+  - Security gates & Layer 2 routing policy (`config/repos.json`, gitignored `config/repos.local.json`)
+  - Global contributor trust registry (`config/contributors.json`)
+  - Reusable workflows (`.github/workflows/intake-triage.yml`, `.github/workflows/intake-sandbox.yml`)
+  - Regression evaluation suite (`evals/triage-dataset.json`)
+- **Owned by each business repository (`.github/intake-context.md` on the default branch)**:
+  - Repository-specific directory layout, source-of-truth files, scope/cross-repo boundaries, and clarify checklists evolve alongside the codebase in `<target-repo>/.github/intake-context.md`.
+  - **Strict default-branch read**: Layer 0.5 reads `.github/intake-context.md` via the GitHub Contents API pinned to `default_branch` (no full checkout, symlink-rejected, degrades cleanly if missing); Layer 1 reads it from the isolated default-branch checkout. Untrusted PR/fork heads are never read.
+  - **Precedence & deduplication**: When `<target-repo>/.github/intake-context.md` exists on the default branch, it completely replaces the transitional fallback in `config/repo-contexts/<alias>.md` (no duplicate concatenation).
+
 ## Pilot Repository Onboarding (Phase 1+)
 
-1. Copy [`examples/caller-intake.yml`](./examples/caller-intake.yml) into `.github/workflows/intake.yml` in the target repository (pin `@<tag-or-sha>` for production stability).
-2. Configure organization/repository secrets:
-   - `AVATAR_APP_PRIVATE_KEY` (required for `lyjw131[bot]` labels/stamps/auto-replies)
-   - `TYPESAFE_API_KEY` (optional; enables Layer 0.5 Jev fast triage, degrades safely if unset)
-3. Configure the T3 Code webhook + Bookmark fallback tasks using [`docs/t3-webhook-setup.md`](./docs/t3-webhook-setup.md), and bind host-specific IDs in gitignored `config/repos.local.json`.
+1. **Migrate repo context card**: Move the repository's transitional card from `t3-intake/config/repo-contexts/<alias>.md` into `.github/intake-context.md` on the target repository's default branch. Once live and verified (`contextSource="repo-default-branch"`), remove the central fallback copy from `t3-intake/config/repo-contexts/` so `t3-intake` does not hardcode business-repo paths.
+2. **Add thin caller workflow**: Copy [`examples/caller-intake.yml`](./examples/caller-intake.yml) into `.github/workflows/intake.yml` in the target repository (pin `@<tag-or-sha>` for production stability).
+3. **Configure repo variables & secret**:
+   - Variables (non-secret keyless GCP WIF OIDC): `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_SERVICE_ACCOUNT` (and ensure the WIF attribute condition allows the target repository).
+   - Secret: `AVATAR_APP_PRIVATE_KEY` (used only in the trusted default-branch `publish` job for `lyjw131[bot]`; zero AI API keys needed).
+4. **Wire Layer 2 T3 Router**: Configure the T3 Code webhook + Bookmark fallback tasks using [`docs/t3-webhook-setup.md`](./docs/t3-webhook-setup.md), and bind host-specific IDs in gitignored `config/repos.local.json`.

@@ -259,6 +259,7 @@ function extractGeminiText(data: unknown): string | null {
 export async function callHydrogenStructuredTriage(
   issue: IssueInput,
   auth: GoogleAuthConfig,
+  repoContext?: string | null,
 ): Promise<DecisionTriageResult> {
   const model = auth.model || GEMINI_HYDROGEN_MODEL;
   const target = buildGenerateContentRequest(auth, model);
@@ -300,7 +301,10 @@ export async function callHydrogenStructuredTriage(
             "- missingInfo: severely missing essential reproduction steps, version/OS, logs, or concrete scope/acceptance criteria (including vague one-line feature wishes) such that a maintainer must ask 1-2 clarifying questions before investigating.",
             "- forkPatch: references an external fork branch/commit/diff/patch/gist of this repo or untrusted code to run in a sandbox (informational links to unrelated third-party tools/docs/directories are NOT forkPatch).",
             "- deepT3: real bug, crash, regression, or well-specified feature needing deep codebase investigation and a code PR in this repo (false for vague missing-info wishes, simple FAQ, community showcase/listing notices, pure discussions, or abusive spam).",
-          ].join("\n"),
+            repoContext ? `\nRepository context (trusted default-branch guidance):\n${cut(repoContext, 2_500)}` : null,
+          ]
+            .filter((line): line is string => line !== null)
+            .join("\n"),
         },
       ],
     },
