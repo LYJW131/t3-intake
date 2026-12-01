@@ -44,10 +44,15 @@ on:
         required: false
         default: "global"
       gemini_model:
-        description: "Gemini generative model ID for dynamic clarify questions and Layer 1 read-only review"
+        description: "Gemini generative model ID for dynamic clarify questions and Layer 1 Pi read-only review"
         type: string
         required: false
         default: "gemini-4-hydrogen"
+      pi_version:
+        description: "Pinned @earendil-works/pi-coding-agent SDK version for Layer 1 read-only review"
+        type: string
+        required: false
+        default: "1.7.0"
     secrets:
       AVATAR_APP_PRIVATE_KEY:
         description: "Private key for lyjw131[bot]; ONLY used in trusted default-branch publish job"
@@ -135,8 +140,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Layer 1 optional read-only review: runs only when Layer 0.5 is uncertain/degraded and enabled.
-  # Zero App private keys, zero repo write permissions, zero code execution.
+  # Layer 1 optional read-only review powered by @earendil-works/pi-coding-agent SDK (read/grep/find/ls + submit_review).
+  # Zero App private keys, zero Bash/Write/Edit tools, isolated target-repo checkout, keyless GCP WIF ADC.
   readonly_review:
     needs: triage
     if: ${{ inputs.enable_readonly_review && needs.triage.outputs.needs_readonly_review == 'true' }}
@@ -146,10 +151,11 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Checkout target repository default branch (read-only)
+      - name: Checkout target repository default branch (read-only, isolated subdir)
         uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
+          path: target-repo
           persist-credentials: false
 
       - name: Checkout trusted orchestrator scripts
@@ -165,13 +171,22 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
+      - name: Install pinned Pi SDK into runner temp
+        env:
+          PI_VERSION: ${{ inputs.pi_version }}
+        run: |
+          rm -rf "$RUNNER_TEMP/pi"
+          npm install --userconfig /dev/null --registry https://registry.npmjs.org/ \
+            --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pi" \
+            "@earendil-works/pi-coding-agent@$PI_VERSION"
+
       - name: Download triage artifact
         uses: actions/download-artifact@v4
         with:
           name: intake-triage-${{ github.event.issue.number }}
           path: ${{ runner.temp }}/triage
 
-      - name: Authenticate to Google Cloud via keyless OIDC (WIF)
+      - name: Authenticate to Google Cloud via keyless OIDC ADC (WIF)
         id: gcp_auth
         if: ${{ inputs.gcp_wif_provider != '' && inputs.gcp_service_account != '' }}
         continue-on-error: true
@@ -179,31 +194,34 @@ jobs:
         with:
           workload_identity_provider: ${{ inputs.gcp_wif_provider }}
           service_account: ${{ inputs.gcp_service_account }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
 
-      - name: Run Layer 1 read-only review with gemini-4-hydrogen
+      - name: Run Layer 1 Pi read-only review with google-vertex/gemini-4-hydrogen
         continue-on-error: true
         env:
-          GOOGLE_ACCESS_TOKEN: ${{ steps.gcp_auth.outputs.access_token }}
+          PI_SDK_DIR: ${{ runner.temp }}/pi
+          GOOGLE_CLOUD_PROJECT: ${{ inputs.gcp_project_id }}
+          GOOGLE_CLOUD_LOCATION: ${{ inputs.gcp_location }}
           GCP_PROJECT_ID: ${{ inputs.gcp_project_id }}
           GCP_LOCATION: ${{ inputs.gcp_location }}
           GEMINI_MODEL: ${{ inputs.gemini_model }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
         run: |
-          test -f .t3-intake/harness/review-settings.json
           node .t3-intake/scripts/intake-review.ts \
+            --cwd target-repo \
             --event "$GITHUB_EVENT_PATH" \
             --in "$RUNNER_TEMP/triage/triage-result.json" \
-            --out "$RUNNER_TEMP/triage-reviewed.json"
+            --out "$RUNNER_TEMP/triage-reviewed.json" \
+            --transcript "$RUNNER_TEMP/review-transcript.jsonl"
 
-      - name: Upload reviewed triage artifact
+      - name: Upload reviewed triage artifact and Pi transcript
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: intake-triage-${{ github.event.issue.number }}-reviewed
-          path: ${{ runner.temp }}/triage-reviewed.json
+          path: |
+            ${{ runner.temp }}/triage-reviewed.json
+            ${{ runner.temp }}/review-transcript.jsonl
           if-no-files-found: ignore
           retention-days: 7
 
