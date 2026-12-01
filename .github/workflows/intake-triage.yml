@@ -105,7 +105,7 @@ jobs:
           workload_identity_provider: ${{ inputs.gcp_wif_provider }}
           service_account: ${{ inputs.gcp_service_account }}
           token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/generative-language
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
 
       - name: Run Layer 0.5 deterministic + Gemini decision/clarify triage
         id: run
@@ -180,7 +180,7 @@ jobs:
           workload_identity_provider: ${{ inputs.gcp_wif_provider }}
           service_account: ${{ inputs.gcp_service_account }}
           token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/generative-language
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform
 
       - name: Run Layer 1 read-only review with gemini-4-hydrogen
         continue-on-error: true

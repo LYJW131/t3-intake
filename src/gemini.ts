@@ -307,7 +307,8 @@ export async function callHydrogenStructuredTriage(
     contents: [{ role: "user", parts: [{ text: wrappedIssue }] }],
     generationConfig: {
       temperature: 0,
-      maxOutputTokens: 256,
+      maxOutputTokens: 2048,
+      thinkingConfig: { thinkingLevel: "LOW" },
       responseMimeType: "application/json",
       responseSchema: {
         type: "OBJECT",
@@ -433,7 +434,8 @@ export async function generateClarifyingQuestions(
     contents: [{ role: "user", parts: [{ text: wrappedIssue }] }],
     generationConfig: {
       temperature: 0.2,
-      maxOutputTokens: 320,
+      maxOutputTokens: 2048,
+      thinkingConfig: { thinkingLevel: "LOW" },
       responseMimeType: "application/json",
       responseSchema: {
         type: "OBJECT",
@@ -570,7 +572,8 @@ export async function runReadonlyReviewWithHydrogen(
     ],
     generationConfig: {
       temperature: 0,
-      maxOutputTokens: 400,
+      maxOutputTokens: 2048,
+      thinkingConfig: { thinkingLevel: "LOW" },
       responseMimeType: "application/json",
       responseSchema: {
         type: "OBJECT",

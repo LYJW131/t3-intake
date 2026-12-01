@@ -127,13 +127,16 @@ async function runDecisionCascade(
 
   const errors: string[] = [];
 
-  // 1. Primary: Google Gemini Decisions API (gemini-decision-1, zero output tokens)
-  if (hasGoogleAuth(options.googleAuth)) {
+  // 1. Primary (when GEMINI_API_KEY is present): Google Gemini Decisions API (gemini-decision-1, zero output tokens).
+  // Note: generativelanguage.googleapis.com restricts Service Account OAuth tokens, so pure keyless WIF goes straight to Vertex AI.
+  if (options.googleAuth.apiKey?.trim()) {
     const decisionRes = await callGeminiDecisions(issue, options.googleAuth);
     if (decisionRes.ok) return decisionRes;
     if (decisionRes.error) errors.push(decisionRes.error);
+  }
 
-    // 2. Keyless Vertex AI fallback: gemini-4-hydrogen structured JSON triage
+  // 2. Primary keyless OIDC path (Vertex AI WIF) / fallback: gemini-4-hydrogen structured JSON triage
+  if (hasGoogleAuth(options.googleAuth)) {
     const hydrogenRes = await callHydrogenStructuredTriage(issue, options.googleAuth);
     if (hydrogenRes.ok) return hydrogenRes;
     if (hydrogenRes.error) errors.push(hydrogenRes.error);
