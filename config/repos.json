@@ -16,6 +16,20 @@
     "maxClarifyQuestions": 2
   },
   "repos": {
+    "LYJW131/t3-intake": {
+      "alias": "t3-intake",
+      "pilotWave": 0,
+      "enabled": true,
+      "defaultBranch": "main",
+      "routeMode": "worktree",
+      "disallowDirectWorktree": false,
+      "replyGate": "ask-info-auto",
+      "forkPolicy": "actions-then-human",
+      "maxAutoTurns": 5,
+      "enableReadonlyReview": false,
+      "enableSandboxExec": true,
+      "notes": "Phase 0 self-test repository for verifying end-to-end intake pipeline before pilot onboarding"
+    },
     "AMDL-Web/apple-music-downloader": {
       "alias": "amdl",
       "pilotWave": 1,

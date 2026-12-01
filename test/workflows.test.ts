@@ -12,13 +12,14 @@ function readRel(relPath: string): string {
   return fs.readFileSync(path.join(ROOT, relPath), "utf8");
 }
 
-test("config/repos.json registers all 4 pilot repos with exact routing constraints", () => {
+test("config/repos.json registers self-test repo and all 4 pilot repos with exact routing constraints", () => {
   const cfg = JSON.parse(readRel("config/repos.json")) as ReposConfigFile;
   assert.equal(cfg.bot.login, BOT_LOGIN);
   assert.equal(cfg.bot.appId, BOT_APP_ID);
   assert.equal(cfg.bot.clientId, BOT_CLIENT_ID);
 
   const expectedRepos = [
+    "LYJW131/t3-intake",
     "AMDL-Web/apple-music-downloader",
     "LYJW131/ringo",
     "LYJW131/mygo-music-apple-music",
@@ -55,6 +56,12 @@ test("intake-triage.yml enforces zero-secret untrusted jobs and minimal lyjw131[
   const triageSection = yml.slice(yml.indexOf("  triage:"), yml.indexOf("  publish:"));
   assert.doesNotMatch(triageSection, /secrets\.AVATAR_APP_PRIVATE_KEY/);
   assert.doesNotMatch(triageSection, /create-github-app-token/);
+
+  // GitHub Actions rejects secrets.* references inside if: expressions
+  for (const wf of ["intake-triage.yml", "intake-sandbox.yml", "self-intake.yml", "ci.yml"]) {
+    const content = readRel(`.github/workflows/${wf}`);
+    assert.doesNotMatch(content, /^\s*if:.*secrets\./m, `${wf} must not reference secrets.* inside if:`);
+  }
 });
 
 test("intake-sandbox.yml runs zero-secret bubblewrap sandbox with Docker stopped", () => {

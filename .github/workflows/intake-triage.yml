@@ -159,9 +159,16 @@ jobs:
           name: intake-triage-${{ github.event.issue.number }}
           path: ${{ runner.temp }}/result
 
+      - name: Check whether App private key is configured
+        id: check_key
+        if: steps.download.outcome == 'success'
+        env:
+          HAS_APP_KEY: ${{ secrets.AVATAR_APP_PRIVATE_KEY != '' }}
+        run: echo "present=${HAS_APP_KEY}" >> "$GITHUB_OUTPUT"
+
       - name: Mint minimal lyjw131[bot] token
         id: app
-        if: steps.download.outcome == 'success' && secrets.AVATAR_APP_PRIVATE_KEY != ''
+        if: steps.download.outcome == 'success' && steps.check_key.outputs.present == 'true'
         continue-on-error: true
         uses: actions/create-github-app-token@v3
         with:

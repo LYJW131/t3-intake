@@ -1,0 +1,15 @@
+name: Self Intake Triage
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  intake:
+    if: ${{ (github.event_name == 'issues' && github.actor != 'lyjw131[bot]') || (github.event_name == 'issue_comment' && !github.event.issue.pull_request && github.event.comment.user.login != 'lyjw131[bot]') }}
+    uses: ./.github/workflows/intake-triage.yml
+    secrets: inherit
