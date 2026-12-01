@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "bot": {
     "login": "lyjw131[bot]",
     "appId": 5201294,
@@ -7,13 +7,16 @@
   },
   "defaults": {
     "ingress": ["github-issues"],
-    "replyGate": "ask-info-auto",
-    "forkPolicy": "actions-then-human",
+    "replyGate": "guarded-auto-v2",
+    "forkPolicy": "no-untrusted-exec",
+    "publicReplyBudget": 4,
     "maxAutoTurns": 5,
     "maxConcurrentActive": 2,
     "coalesceWindowSeconds": 90,
     "bookmarkFallbackIntervalMinutes": 30,
-    "maxClarifyQuestions": 2
+    "maxClarifyQuestions": 2,
+    "maxToolStepsPerTurn": 12,
+    "dailyModelBudgetUsd": 5.0
   },
   "repos": {
     "LYJW131/t3-intake": {
@@ -23,12 +26,14 @@
       "defaultBranch": "main",
       "routeMode": "worktree",
       "disallowDirectWorktree": false,
-      "replyGate": "ask-info-auto",
-      "forkPolicy": "actions-then-human",
+      "releaseFlow": false,
+      "relatedRepos": [],
+      "replyGate": "guarded-auto-v2",
+      "forkPolicy": "no-untrusted-exec",
+      "publicReplyBudget": 4,
       "maxAutoTurns": 5,
-      "enableReadonlyReview": true,
-      "enableSandboxExec": true,
-      "notes": "Phase 0 self-test repository for verifying end-to-end intake pipeline before pilot onboarding"
+      "enableBwrapChecks": true,
+      "notes": "Self-test repository for verifying v2 local stateful intake pipeline"
     },
     "AMDL-Web/apple-music-downloader": {
       "alias": "amdl",
@@ -37,12 +42,14 @@
       "defaultBranch": "main",
       "routeMode": "worktree",
       "disallowDirectWorktree": false,
-      "replyGate": "ask-info-auto",
-      "forkPolicy": "actions-then-human",
+      "releaseFlow": true,
+      "relatedRepos": ["amcore-go"],
+      "replyGate": "guarded-auto-v2",
+      "forkPolicy": "no-untrusted-exec",
+      "publicReplyBudget": 4,
       "maxAutoTurns": 5,
-      "enableReadonlyReview": true,
-      "enableSandboxExec": true,
-      "notes": "Phase 1 pilot: Apple Music downloader CLI/web project"
+      "enableBwrapChecks": true,
+      "notes": "Pilot 1: Apple Music downloader (migrated from dev to single-main in PR #127 on 2026-12-01; mirror pool also auto-resolves origin/HEAD)"
     },
     "LYJW131/ringo": {
       "alias": "ringo",
@@ -51,12 +58,14 @@
       "defaultBranch": "main",
       "routeMode": "worktree",
       "disallowDirectWorktree": false,
-      "replyGate": "ask-info-auto",
-      "forkPolicy": "actions-then-human",
+      "releaseFlow": true,
+      "relatedRepos": ["amcore-go"],
+      "replyGate": "guarded-auto-v2",
+      "forkPolicy": "no-untrusted-exec",
+      "publicReplyBudget": 4,
       "maxAutoTurns": 5,
-      "enableReadonlyReview": true,
-      "enableSandboxExec": true,
-      "notes": "Phase 1 pilot: Ringo"
+      "enableBwrapChecks": true,
+      "notes": "Pilot 1: Ringo"
     },
     "LYJW131/mygo-music-apple-music": {
       "alias": "mygomusic-am",
@@ -65,12 +74,14 @@
       "defaultBranch": "main",
       "routeMode": "worktree",
       "disallowDirectWorktree": false,
-      "replyGate": "ask-info-auto",
-      "forkPolicy": "actions-then-human",
+      "releaseFlow": true,
+      "relatedRepos": [],
+      "replyGate": "guarded-auto-v2",
+      "forkPolicy": "no-untrusted-exec",
+      "publicReplyBudget": 4,
       "maxAutoTurns": 5,
-      "enableReadonlyReview": true,
-      "enableSandboxExec": true,
-      "notes": "Phase 1 pilot: Apple Music plugin only (scoped to mygo-music-apple-music)"
+      "enableBwrapChecks": true,
+      "notes": "Pilot 1: Apple Music plugin for MyGo Music"
     },
     "LYJW131/lyjwpage": {
       "alias": "lyjwpage",
@@ -79,13 +90,15 @@
       "defaultBranch": "main",
       "routeMode": "coordinator",
       "disallowDirectWorktree": true,
+      "releaseFlow": false,
+      "relatedRepos": [],
       "coordinatorThreadEnv": "T3_LYJWPAGE_COORDINATOR_THREAD_ID",
-      "replyGate": "ask-info-auto",
-      "forkPolicy": "actions-then-human",
+      "replyGate": "guarded-auto-v2",
+      "forkPolicy": "no-untrusted-exec",
+      "publicReplyBudget": 4,
       "maxAutoTurns": 5,
-      "enableReadonlyReview": true,
-      "enableSandboxExec": false,
-      "notes": "Phase 2 pilot: MUST forward to dedicated lyjwpage coordinator thread; never open a direct worktree thread"
+      "enableBwrapChecks": false,
+      "notes": "Pilot 2: MUST forward L2 escalations and follow-ups to dedicated lyjwpage coordinator thread; direct deploy (no release tag flow)"
     }
   }
 }

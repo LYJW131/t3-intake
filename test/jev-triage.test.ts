@@ -114,7 +114,7 @@ test("callJevTriage degrades safely on outage or missing API key without throwin
   });
   assert.equal(decision.jevDegraded, true);
   assert.equal(decision.route, "readonly_review");
-  assert.equal(decision.targetLabel, "intake: triaging");
+  assert.equal(decision.targetLabel, "intake: investigating");
   assert.equal(decision.needsReadonlyReview, true);
   assert.equal(decision.needsSandboxRun, false);
 });
@@ -152,7 +152,7 @@ test("evaluateTriage routes blocked, harm, missingInfo, forkPatch, deepT3, extra
   assert.equal(clarify.autoReply?.kind, "clarify");
   assert.equal(clarify.autoReply?.allowed, true);
 
-  // 4. External fork patch -> sandbox_fork + fork-patch flag + actions-running
+  // 4. External fork patch -> sandbox_fork + fork-patch flag + needs-human (v2 never executes untrusted code)
   const fork = evaluateTriage({
     issue: sampleIssue({
       body: "Fix on my fork: https://github.com/someone/apple-music-downloader/tree/fix-ttml",
@@ -161,22 +161,22 @@ test("evaluateTriage routes blocked, harm, missingInfo, forkPatch, deepT3, extra
     jevResult: { ok: true, scores: { harm: 0.03, missingInfo: 0.08, forkPatch: 0.95, deepT3: 0.85 }, error: null },
   });
   assert.equal(fork.route, "sandbox_fork");
-  assert.equal(fork.targetLabel, "intake: actions-running");
+  assert.equal(fork.targetLabel, "intake: needs-human");
   assert.ok(fork.flags.includes("intake: fork-patch"));
   assert.equal(fork.needsSandboxRun, true);
 
-  // 5. High deepT3 normal user -> handoff + Ack auto-reply allowed
+  // 5. High deepT3 normal user -> handoff + active label + Ack auto-reply allowed
   const handoff = evaluateTriage({
     issue: sampleIssue(),
     contributors: CONTRIBUTORS,
     jevResult: { ok: true, scores: { harm: 0.02, missingInfo: 0.05, forkPatch: 0.01, deepT3: 0.91 }, error: null },
   });
   assert.equal(handoff.route, "handoff");
-  assert.equal(handoff.targetLabel, "intake: handoff");
+  assert.equal(handoff.targetLabel, "intake: active");
   assert.equal(handoff.autoReply?.kind, "ack");
   assert.equal(handoff.autoReply?.allowed, true);
 
-  // 5b. High deepT3 with requireReviewBeforeHandoff=true -> Layer 1 readonly_review before handoff
+  // 5b. High deepT3 with requireReviewBeforeHandoff=true -> Layer 1 investigating before handoff
   const gatedHandoff = evaluateTriage({
     issue: sampleIssue(),
     contributors: CONTRIBUTORS,
@@ -184,7 +184,7 @@ test("evaluateTriage routes blocked, harm, missingInfo, forkPatch, deepT3, extra
     jevResult: { ok: true, scores: { harm: 0.02, missingInfo: 0.05, forkPatch: 0.01, deepT3: 0.91 }, error: null },
   });
   assert.equal(gatedHandoff.route, "readonly_review");
-  assert.equal(gatedHandoff.targetLabel, "intake: triaging");
+  assert.equal(gatedHandoff.targetLabel, "intake: investigating");
   assert.equal(gatedHandoff.needsReadonlyReview, true);
 
   // 6. High deepT3 extra_care user -> needs-human + extra-care flag

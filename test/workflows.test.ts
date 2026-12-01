@@ -12,11 +12,15 @@ function readRel(relPath: string): string {
   return fs.readFileSync(path.join(ROOT, relPath), "utf8");
 }
 
-test("config/repos.json registers self-test repo and all 4 pilot repos with exact routing constraints", () => {
+test("config/repos.json v2 registers self-test repo and all 4 pilot repos with exact routing & release constraints", () => {
   const cfg = JSON.parse(readRel("config/repos.json")) as ReposConfigFile;
+  assert.equal(cfg.version, 2);
   assert.equal(cfg.bot.login, BOT_LOGIN);
   assert.equal(cfg.bot.appId, BOT_APP_ID);
   assert.equal(cfg.bot.clientId, BOT_CLIENT_ID);
+  assert.equal(cfg.defaults.publicReplyBudget, 4);
+  assert.equal(cfg.defaults.coalesceWindowSeconds, 90);
+  assert.equal(cfg.defaults.forkPolicy, "no-untrusted-exec");
 
   const expectedRepos = [
     "LYJW131/t3-intake",
@@ -30,10 +34,17 @@ test("config/repos.json registers self-test repo and all 4 pilot repos with exac
   for (const name of expectedRepos) {
     const repo = cfg.repos[name];
     assert.ok(repo);
-    assert.equal(repo.replyGate, "ask-info-auto");
-    assert.equal(repo.forkPolicy, "actions-then-human");
-    assert.equal(repo.maxAutoTurns, 5);
+    assert.equal(repo.replyGate, "guarded-auto-v2");
+    assert.equal(repo.forkPolicy, "no-untrusted-exec");
+    assert.equal(repo.publicReplyBudget, 4);
   }
+
+  // Release-flow repos vs direct-deploy repos
+  assert.equal(cfg.repos["AMDL-Web/apple-music-downloader"]?.releaseFlow, true);
+  assert.deepEqual(cfg.repos["AMDL-Web/apple-music-downloader"]?.relatedRepos, ["amcore-go"]);
+  assert.equal(cfg.repos["LYJW131/ringo"]?.releaseFlow, true);
+  assert.equal(cfg.repos["LYJW131/mygo-music-apple-music"]?.releaseFlow, true);
+  assert.equal(cfg.repos["LYJW131/lyjwpage"]?.releaseFlow, false);
 
   // lyjwpage must enforce coordinator routing and forbid direct worktree launch
   assert.equal(cfg.repos["LYJW131/lyjwpage"]?.routeMode, "coordinator");
@@ -41,62 +52,17 @@ test("config/repos.json registers self-test repo and all 4 pilot repos with exac
   assert.equal(cfg.repos["LYJW131/lyjwpage"]?.coordinatorThreadId, undefined);
 });
 
-test("intake-triage.yml enforces zero-secret untrusted jobs and minimal lyjw131[bot] publish permissions", () => {
-  const yml = readRel(".github/workflows/intake-triage.yml");
-  assert.match(yml, /^permissions:\s*\{\}/m);
-  assert.match(yml, /workflow_call:/);
-  assert.match(yml, /actions\/create-github-app-token@v3/);
-  assert.match(yml, /Iv23liSmKTDKh0bxIfzB/);
-  assert.match(yml, /permission-issues:\s*write/);
-  assert.match(yml, /permission-pull-requests:\s*write/);
-  assert.doesNotMatch(yml, /^\s*(?:permission-)?workflows:\s*write/m);
-  assert.doesNotMatch(yml, /^\s*(?:permission-)?contents:\s*write/m);
+test("v2 removes cloud Actions triage outpost workflows and keeps only repo ci.yml", () => {
+  const wfDir = path.join(ROOT, ".github/workflows");
+  const workflows = fs.readdirSync(wfDir).sort();
+  assert.deepEqual(workflows, ["ci.yml"]);
 
-  // AVATAR_APP_PRIVATE_KEY must NEVER appear in triage or readonly_review jobs
-  const triageSection = yml.slice(yml.indexOf("  triage:"), yml.indexOf("  publish:"));
-  assert.doesNotMatch(triageSection, /secrets\.AVATAR_APP_PRIVATE_KEY/);
-  assert.doesNotMatch(triageSection, /create-github-app-token/);
+  const ci = readRel(".github/workflows/ci.yml");
+  assert.match(ci, /^permissions:\s*\{\}/m);
+  assert.doesNotMatch(ci, /^\s*(?:permission-)?workflows:\s*write/m);
+  assert.doesNotMatch(ci, /secrets\.AVATAR_APP_PRIVATE_KEY/);
 
-  // GitHub Actions rejects secrets.* references inside if: expressions
-  for (const wf of ["intake-triage.yml", "intake-sandbox.yml", "self-intake.yml", "ci.yml"]) {
-    const content = readRel(`.github/workflows/${wf}`);
-    assert.doesNotMatch(content, /^\s*if:.*secrets\./m, `${wf} must not reference secrets.* inside if:`);
-  }
-});
-
-test("intake-sandbox.yml runs zero-secret bubblewrap sandbox with Docker stopped", () => {
-  const yml = readRel(".github/workflows/intake-sandbox.yml");
-  assert.match(yml, /^permissions:\s*\{\}/m);
-  assert.doesNotMatch(yml, /secrets\.AVATAR_APP_PRIVATE_KEY/);
-  assert.doesNotMatch(yml, /^\s*(?:permission-)?workflows:\s*write/m);
-  assert.match(yml, /systemctl stop docker\.socket docker\.service/);
-  assert.match(yml, /bwrap /);
-});
-
-test("examples/caller-intake.yml stays concise (~24 lines), keyless OIDC read-only, and filters lyjw131[bot] self-triggers", () => {
-  const caller = readRel("examples/caller-intake.yml");
-  const lines = caller.trim().split("\n");
-  assert.ok(lines.length <= 26, `expected concise caller <= 26 lines, got ${lines.length}`);
-  assert.match(caller, /LYJW131\/t3-intake\/\.github\/workflows\/intake-triage\.yml@main/);
-  assert.match(caller, /lyjw131\[bot\]/);
-  assert.match(caller, /^permissions:\s*\{\}/m);
-  assert.match(caller, /contents:\s*read/);
-  assert.match(caller, /issues:\s*read/);
-  assert.match(caller, /id-token:\s*write/);
-  assert.doesNotMatch(caller, /(?:contents|issues|pull-requests|workflows):\s*write\b/);
-});
-
-test("harness settings disable hooks and lock down permissions", () => {
-  const review = JSON.parse(readRel("harness/review-settings.json"));
-  assert.equal(review.disableAllHooks, true);
-  assert.equal(review.permissions.blockReadsOutsideWorkingDirectories, true);
-  assert.ok(review.permissions.deny.includes("Bash"));
-
-  const sandbox = JSON.parse(readRel("harness/sandbox-settings.json"));
-  assert.equal(sandbox.disableAllHooks, true);
-  assert.equal(sandbox.sandbox.enabled, true);
-  assert.equal(sandbox.sandbox.failIfUnavailable, true);
-  assert.equal(sandbox.sandbox.network.strictAllowlist, true);
+  assert.equal(fs.existsSync(path.join(ROOT, "examples/caller-intake.yml")), false);
 });
 
 test("privacy scanner reports zero leaks across repository", () => {

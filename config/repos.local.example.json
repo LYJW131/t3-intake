@@ -1,6 +1,17 @@
 {
-  "_comment": "Copy to config/repos.local.json (gitignored) to bind host-specific T3 project IDs and coordinator thread IDs.",
+  "_comment": "Copy to config/repos.local.json (gitignored) to bind host-specific local mirror directories, SQLite DB path, bot 0600 private key path, and T3 thread/project IDs.",
   "dispatcherThreadId": "mcp:<dispatcher-thread-uuid>",
+  "l1ProjectId": "<t3-intake-project-id>",
+  "dbPath": "~/.local/share/t3-intake/intake.db",
+  "botPrivateKeyPath": "~/.config/t3-intake/lyjw131-bot.pem",
+  "magpieBaseUrl": "http://127.0.0.1:3425/v1",
+  "mirrors": {
+    "amdl": "<path-to-readonly-mirror>/apple-music-downloader",
+    "amcore-go": "<path-to-readonly-mirror>/amcore-go",
+    "ringo": "<path-to-readonly-mirror>/ringo",
+    "mygomusic-am": "<path-to-readonly-mirror>/mygo-music-apple-music",
+    "lyjwpage": "<path-to-readonly-mirror>/lyjwpage"
+  },
   "repos": {
     "AMDL-Web/apple-music-downloader": {
       "projectId": "<t3-project-id>"

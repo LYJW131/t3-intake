@@ -1,9 +1,9 @@
 {
   "name": "t3-intake",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Reusable GitHub Issues intake orchestration (Layer 0.5 Jev triage + Layer 1 Actions outpost + Layer 2 T3 router)",
+  "description": "Local stateful GitHub Issues intake controller v2 (SQLite control plane + Layer 0.5 pre-classifier + Layer 1 bwrap maintainer + dual-layer Outbound Guard bot-publisher)",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -11,8 +11,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
-    "triage": "node scripts/intake-triage.ts",
-    "publish": "node scripts/intake-publish.ts",
+    "daemon": "node scripts/intake-daemon.ts",
+    "replay:amdl": "node scripts/shadow-replay-amdl.ts",
     "calibrate": "node scripts/jev-calibrate.ts",
     "check:privacy": "node scripts/privacy-check.ts",
     "check": "pnpm run typecheck && pnpm test && pnpm run check:privacy"

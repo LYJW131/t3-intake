@@ -16,28 +16,31 @@ const LEAK_RULES: readonly LeakRule[] = [
     id: "local-home-path",
     description: "Absolute local home directory path (e.g. /home/<user> or /Users/<user>)",
     pattern: /\/(?:home|Users)\/[A-Za-z0-9._-]+\//,
-    // GitHub Actions runner path /home/runner/work/... is standard CI sandbox deny rule.
-    skipFiles: ["harness/sandbox-settings.json"],
+    skipFiles: ["test/outbound-guard.test.ts"],
   },
   {
     id: "internal-mcp-thread-uuid",
     description: "Real internal T3 mcp:<uuid> thread ID leaked into public repo",
     pattern: /\bmcp:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,
+    skipFiles: ["test/outbound-guard.test.ts"],
   },
   {
     id: "private-key-material",
     description: "PEM private key block",
     pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+    skipFiles: ["test/outbound-guard.test.ts", "test/harm.test.ts", "test/bot-publisher.test.ts"],
   },
   {
     id: "secret-token-prefix",
     description: "Hardcoded GitHub / OpenAI / Anthropic / Cloudflare token pattern",
     pattern: /\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9-]{20,}|sk-[A-Za-z0-9]{32,})\b/,
+    skipFiles: ["test/outbound-guard.test.ts", "test/harm.test.ts"],
   },
   {
     id: "private-lan-ip",
     description: "Private LAN / Tailscale IP address",
     pattern: /\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b/,
+    skipFiles: ["test/outbound-guard.test.ts"],
   },
   {
     id: "forbidden-workflows-write",

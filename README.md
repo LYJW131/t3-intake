@@ -1,86 +1,63 @@
-# t3-intake
+# t3-intake (v2)
 
-Reusable GitHub Issues intake orchestration repository for a four-stage external contribution & wish-list pipeline:
+Pure local stateful GitHub Issues intake controller running on `rog` — zero business-repo workflow intrusion, unified `lyjw131[bot]` GitHub App ingress & egress, credential-free `bwrap` in-repo verification, and deterministic `git merge-base` release-tag callbacks.
 
 ```text
-GitHub Issues & Comments
-  -> Layer 0.5: Pre-triage Ignore Gate + Deterministic Harm + Keyless GCP WIF Gemini (`gemini-4-hydrogen` / `gemini-decision-1`) (~2-6s)
-  -> Layer 1:   GitHub Actions Isolated Outpost (zero-secret triage / Pi SDK read-only code review / isolated fork sandbox)
-  -> State Bus: lyjw131[bot] Mutually-Exclusive `intake: *` Labels + Hidden `<!-- intake-stamp {...} -->` JSON
-  -> Layer 2:   T3 Code Deep Maintainer (Webhook HMAC + 90s Coalesce + 30m Bookmark Fallback + Worktree / Coordinator Router)
+lyjw131[bot] GitHub App Unified Webhook (issues / issue_comment / pull_request / release)
+  -> 1. Deterministic SQLite Control Plane (node:sqlite)
+        HMAC-SHA256 verify + delivery_id dedup + 90s burst comment coalescing + Issue Session dossier
+  -> 2. Layer 0.5 Local Pre-Classifier (0ms deterministic hard filter + ~1s fast Magpie model)
+        Blocks bots / paused / blocked / leaked secrets / social engineering / abusive floods / no-op "+1"
+  -> 3. Layer 1 Stateful Frontline Maintainer (Read-Only Multi-Repo Mirror Pool + bwrap Sandbox)
+        Cross-repo read-only code & history + HEAD vs Release Tag dual baseline + offline bwrap unit tests
+        Proposal-only actions: propose_reply / propose_escalate_to_dev / propose_needs_human
+  -> 4. Isolated Local bot-publisher + Dual-Layer Outbound Guard (lyjw131[bot])
+        0ms Hard Gate + Independent Clean Veto Model + opaque <!-- intake-op:<op_id> --> idempotency
+  -> 5. Layer 2 Engineering Escalation + Cross-Release Callback
+        Worktree or Coordinator (lyjwpage) -> Fixes #N -> merged_pending_release -> merge-base -> Release Tag callback
 ```
 
-## Scope & Explicit Boundaries
+## Architecture Highlights (v2)
 
-**Included in Phase 0–1:**
-- **Single ingress**: GitHub Issues (new issues, edits, author follow-up comments, and attached external fork branches/patches).
-- **Unified Bot identity**: `lyjw131[bot]` (GitHub App ID `5201294`, public `client-id: Iv23liSmKTDKh0bxIfzB`). The App private key is **only** accessed in the default-branch trusted `publish` job with minimal permissions (`issues: write`, `pull-requests: write`; **never `workflows: write`**).
-- **Layer 0.5 & Layer 1 keyless Google OIDC triage + clarify**: Deterministic `Look for harm first` + contributor 3-tier trust table (`config/contributors.json`) + keyless GCP Workload Identity Federation (`google-github-actions/auth@v3`) calling **Gemini Decisions API (`gemini-decision-1`)** with automatic Vertex AI **`gemini-4-hydrogen`** structured fallback (and optional legacy `jev-1.14.0` fallback). When `missingInfo` is flagged, `gemini-4-hydrogen` dynamically drafts up to 2 language-matched clarifying questions; when uncertain/degraded, Layer 1 `readonly_review` invokes `gemini-4-hydrogen` read-only without code execution. Failures degrade safely instead of false-rejecting issues.
-- **Machine-readable contract**: Hidden JSON comment `<!-- intake-stamp {...} -->` posted exclusively by `lyjw131[bot]`. Automation **never** parses Chinese/English prose with regexes and ignores forged stamps from untrusted users.
-- **Auto-reply gate (`ask-info-auto`)**: `lyjw131[bot]` may automatically post **only** `Ack`, up to 2 targeted clarifying questions (`intake: waiting-user`), and sandbox diagnostic summaries. Technical conclusions, commitments, PR merges, and release callbacks always escalate to the maintainer dispatcher.
-- **External fork policy (`actions-then-human`)**: Untrusted external fork code runs **only** inside disposable zero-write GitHub Actions VMs (`.github/workflows/intake-sandbox.yml`). Local deep debugging on the T3 host is blocked until the maintainer inspects the diff and explicitly approves.
-- **Pilot repositories (`config/repos.json`)**:
-  1. `AMDL-Web/apple-music-downloader` (`worktree`)
-  2. `LYJW131/ringo` (`worktree`)
-  3. `LYJW131/mygo-music-apple-music` (`worktree`, Apple Music plugin only)
-  4. `LYJW131/lyjwpage` (`coordinator` — strictly forwards to the dedicated project coordinator thread; never opens a direct worktree thread)
-
-**Deliberately NOT included in Phase 0–1:**
-- No Web visitor build ingress migration and no X (Twitter) ingress yet.
-- No automatic PR merging, automatic release callbacks, or autonomous contributor blocking (agents may only propose additions to `config/contributors.json`).
-- No host-specific T3 thread UUIDs, project IDs, or local filesystem paths committed to this public repository (bind them via gitignored `config/repos.local.json` or environment variables; see `config/repos.local.example.json`).
+- **Zero business-repo intrusion**: No caller workflows, no per-repo triage Actions, and no secrets added to target repositories. Onboarding a repository is simply selecting it in the `lyjw131[bot]` GitHub App installation and adding one entry to `config/repos.json`.
+- **SQLite deterministic control plane (`src/store.ts`)**: Uses Node 24+ built-in `node:sqlite` (`DatabaseSync`, zero native dependencies). Tracks `inbox_events`, `issue_sessions` (keyed by immutable `repo_id + issue_id`), incremental `issue_comments` (supporting edits & deletes), `outbox_actions`, `repo_bookmarks`, `read_errors`, `daily_budget_usage`, and `known_issues`.
+- **Dual Baseline verification**: Every Layer 1 turn receives both `defaultBranch HEAD SHA` and `latestReleaseTag` (plus `commitsAheadOfRelease`), preventing claiming HEAD-only changes are already in a published release.
+- **Credential-free `bwrap` sandbox (`src/bwrap-sandbox.ts`)**: Runs trusted in-repo tests (`go test`, `node --test`) with `--unshare-net --unshare-pid --clearenv`, **without mounting `/home`**, read-only mounts for repo mirrors and Go/Node caches, and ephemeral `--tmpfs /tmp`. Strictly refuses external user scripts or untrusted fork code.
+- **Dual-layer Outbound Guard (`src/outbound-guard.ts` + `src/bot-publisher.ts`)**:
+  - **Hard Gate (0ms)**: Live `intake: paused` & comment staleness re-check, `< 4` conversational reply budget (milestone notices exempt), secret/host-path/private-IP/internal-UUID/unwhitelisted-link blocker, opaque `<!-- intake-op:<op_id> -->` (zero `authorTrust` / scores / `findings` in public comments).
+  - **Independent Clean Veto Model**: Zero L1 conversation history; vetoes internal leakage, unauthorized release ETA/architecture commitments, or claims contradicting verified code/release evidence (saving rejected drafts as `intake: needs-human`).
+- **Issue Closed ≠ Delivered (`src/release-tracker.ts`)**: PR merge (`Fixes #N`) on release-flow repos (`AMDL-Web/apple-music-downloader`, `LYJW131/ringo`, `LYJW131/mygo-music-apple-music`) enters `intake: merged-pending-release` even after GitHub closes the issue. When `release.published` arrives, `git merge-base --is-ancestor <merge_sha> <release_tag>` deterministically proves inclusion before posting the release version callback and transitioning to `intake: done`.
+- **Coordinator boundary**: `LYJW131/lyjwpage` is strictly locked to `routeMode: "coordinator"` (`disallowDirectWorktree: true`, `releaseFlow: false`).
 
 ## Repository Layout
 
 | Path | Purpose |
 | --- | --- |
-| `src/harm.ts` | Deterministic `Look for harm first`, prompt-injection/social-engineering scanner, Relaxed Guard path filter, `quote()` log escaping, `<untrusted_external_input>` wrapper |
-| `src/jev-triage.ts` | `jev-1.14.0` 4-dim triage client, 3-band threshold router, Jev failure degradation, `ask-info-auto` reply gate |
-| `src/stamp.ts` | `<!-- intake-stamp {...} -->` serializer, strict v1 validator, trusted-bot extractor |
-| `src/labels.ts` | `intake: *` progress/flag label specs, mutually exclusive idempotent sync planner, transition validator |
-| `src/router.ts` | Layer 2 T3 router state machine (`intake-state.json` Bookmark cursors, confirm-write `ok:true`, 5-turn circuit breaker, coordinator routing, concurrency lock) |
-| `src/repo-context.ts` | Default-branch `.github/intake-context.md` loader (Layer 0.5 GitHub Contents API + Layer 1 read-only checkout) with transitional orchestrator fallback |
-| `scripts/intake-triage.ts` | CLI entry point for Layer 0.5 Actions triage job |
-| `scripts/intake-review.ts` | CLI entry point for Layer 1 Pi SDK read-only codebase review (`read`/`grep`/`find`/`ls` + `submit_review`) |
-| `scripts/intake-publish.ts` | CLI entry point for trusted default-branch `publish` job (`lyjw131[bot]`) |
-| `scripts/jev-calibrate.ts` | Threshold calibration tool against `evals/triage-dataset.json` |
-| `scripts/privacy-check.ts` | Pre-publish scanner guarding against leaked local paths, secrets, internal UUIDs, or `workflows: write` |
-| `.github/workflows/intake-triage.yml` | Reusable `workflow_call` outpost workflow |
-| `.github/workflows/intake-sandbox.yml` | Reusable `workflow_call` zero-write bubblewrap sandbox for external fork code |
-| `examples/caller-intake.yml` | ~15-line caller template for pilot business repositories |
-| `docs/t3-webhook-setup.md` | Exact T3 `schedule_task(type: "webhook")` HMAC, `filters`, `coalesce`, and 30m Bookmark fallback configuration |
+| `src/store.ts` | Native `node:sqlite` deterministic control plane (`inbox_events`, `issue_sessions`, `issue_comments`, `outbox_actions`, bookmarks, budgets, known issues) |
+| `src/webhook.ts` | GitHub App HMAC-SHA256 verifier, event normalizer (`issues`, `issue_comment`, `pull_request`, `release`), `Fixes #N` extractor |
+| `src/layer05-classifier.ts` | Layer 0.5 pre-classifier (0ms deterministic filter + ~1s fast Magpie model, safe degradation with tightened audit) |
+| `src/mirror-pool.ts` | Read-only multi-repo mirror pool + `HEAD` / `Release Tag` dual baseline resolver + safe `git` inspection |
+| `src/bwrap-sandbox.ts` | Credential-free `--unshare-net --clearenv` bubblewrap runner for trusted in-repo tests + physical isolation probe |
+| `src/l1-maintainer.ts` | Stateful Layer 1 frontline maintainer loop (read-only mirrors + `bwrap` + proposal-only tools) |
+| `src/outbound-guard.ts` | Dual-layer Outbound Guard (0ms hard gate + independent clean veto model) |
+| `src/bot-publisher.ts` | Isolated `lyjw131[bot]` publisher (`0600` PEM check, RS256 App JWT, minimal `issues: write` Installation Token, `intake-op` idempotency, Shadow mode) |
+| `src/release-tracker.ts` | `merged_pending_release` tracker + deterministic `git merge-base --is-ancestor` release callback verifier |
+| `src/daemon.ts` | Deterministic controller orchestrating webhook ingestion, L0.5, L1, publisher, PR merge, and release callbacks |
+| `src/op-key.ts` | Opaque `<!-- intake-op:<op_id> -->` marker serializer, extractor, and crash-recovery matcher |
+| `src/harm.ts` | Deterministic harm/prompt-injection/abusive-flood scanner, accidental secret detector, Relaxed Guard, `<untrusted_external_input>` wrapper |
+| `src/labels.ts` | v2 `intake: *` progress & stackable flag label definitions, mutually exclusive sync planner, state transitions |
+| `scripts/intake-daemon.ts` | Local `rog` HTTP webhook server + coalesced inbox drain loop (`--shadow` by default) |
+| `scripts/shadow-replay-amdl.ts` | End-to-end shadow replay harness for real `AMDL-Web/apple-music-downloader` historical Issues (zero GitHub writes) |
+| `scripts/privacy-check.ts` | Pre-publish scanner blocking leaked local paths, secrets, internal UUIDs, or `workflows: write` |
 
-## Local Development & Verification
+## Local Verification
 
-Requires Node.js >= 24 and pnpm 10.x (zero runtime dependencies):
+Requires Node.js >= 24 (`node:sqlite`) and pnpm 10.x (zero runtime dependencies):
 
 ```bash
 pnpm install
 pnpm run typecheck      # Strict TypeScript check
-pnpm test               # Unit tests + full offline end-to-end pipeline simulation
+pnpm test               # Unit tests, SQLite/coalesce/crash-recovery tests, real bwrap isolation tests
 pnpm run check:privacy  # Verify zero secrets, local paths, or internal UUIDs
 pnpm run calibrate --offline
 ```
-
-## Configuration Ownership & Repo Context Boundary
-
-Configuration is intentionally split between the central `t3-intake` control plane and each pilot business repository:
-
-- **Owned by `t3-intake` (central control plane)**:
-  - Security gates & Layer 2 routing policy (`config/repos.json`, gitignored `config/repos.local.json`)
-  - Global contributor trust registry (`config/contributors.json`)
-  - Reusable workflows (`.github/workflows/intake-triage.yml`, `.github/workflows/intake-sandbox.yml`)
-  - Regression evaluation suite (`evals/triage-dataset.json`)
-- **Owned by each business repository (`.github/intake-context.md` on the default branch)**:
-  - Repository-specific directory layout, source-of-truth files, scope/cross-repo boundaries, and clarify checklists evolve alongside the codebase in `<target-repo>/.github/intake-context.md`.
-  - **Strict default-branch read**: Layer 0.5 reads `.github/intake-context.md` via the GitHub Contents API pinned to `default_branch` (no full checkout, symlink-rejected, degrades cleanly if missing); Layer 1 reads it from the isolated default-branch checkout. Untrusted PR/fork heads are never read.
-  - **Precedence & deduplication**: When `<target-repo>/.github/intake-context.md` exists on the default branch, it completely replaces the transitional fallback in `config/repo-contexts/<alias>.md` (no duplicate concatenation).
-
-## Pilot Repository Onboarding (Phase 1+)
-
-1. **Migrate repo context card**: Move the repository's transitional card from `t3-intake/config/repo-contexts/<alias>.md` into `.github/intake-context.md` on the target repository's default branch. Once live and verified (`contextSource="repo-default-branch"`), remove the central fallback copy from `t3-intake/config/repo-contexts/` so `t3-intake` does not hardcode business-repo paths.
-2. **Add thin caller workflow**: Copy [`examples/caller-intake.yml`](./examples/caller-intake.yml) into `.github/workflows/intake.yml` in the target repository (pin `@<tag-or-sha>` for production stability).
-3. **Configure repo variables & secret**:
-   - Variables (non-secret keyless GCP WIF OIDC): `GCP_PROJECT_ID`, `GCP_WIF_PROVIDER`, `GCP_SERVICE_ACCOUNT` (and ensure the WIF attribute condition allows the target repository).
-   - Secret: `AVATAR_APP_PRIVATE_KEY` (used only in the trusted default-branch `publish` job for `lyjw131[bot]`; zero AI API keys needed).
-4. **Wire Layer 2 T3 Router**: Configure the T3 Code webhook + Bookmark fallback tasks using [`docs/t3-webhook-setup.md`](./docs/t3-webhook-setup.md), and bind host-specific IDs in gitignored `config/repos.local.json`.
