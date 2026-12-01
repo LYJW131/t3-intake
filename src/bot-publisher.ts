@@ -365,8 +365,36 @@ export class BotPublisher {
       };
     }
 
-    // 5. Persist pending outbox row BEFORE calling GitHub (crash safety)
-    this.store.recordOutboxAction({
+    // 4b. Re-verify live `intake: paused` right after async veto LLM call (Rule 3: re-verify immediately before acting)
+    if (!this.skipVetoModel && this.vetoLlmClient) {
+      const postVetoLive = await this.transport.getIssueLiveState(req.repoFullName, req.issueNumber);
+      if (postVetoLive.labels.some((l) => l.trim().toLowerCase() === "intake: paused")) {
+        this.store.recordOutboxAction({
+          opId: req.opId,
+          repoFullName: req.repoFullName,
+          issueNumber: req.issueNumber,
+          actionType,
+          payloadJson: JSON.stringify({ draft: req.replyMarkdown, violations: ["Paused mid-flight during outbound audit."] }),
+          guardVerdict: "blocked_hard_gate",
+          status: "draft",
+          createdAt: req.nowIso,
+        });
+        return {
+          ok: false,
+          shadow: this.shadowMode,
+          reconciledExisting: false,
+          guardVerdict: "blocked_hard_gate",
+          status: "draft",
+          githubCommentId: null,
+          renderedComment: null,
+          violations: ["Issue was labeled `intake: paused` while outbound audit was in flight."],
+          estimatedCostUsd: veto.estimatedCostUsd,
+        };
+      }
+    }
+
+    // 5. Atomically claim outbox op_id BEFORE calling GitHub (prevents duplicate posts from concurrent drains)
+    const claimed = this.store.recordOutboxAction({
       opId: req.opId,
       repoFullName: req.repoFullName,
       issueNumber: req.issueNumber,
@@ -376,6 +404,19 @@ export class BotPublisher {
       status: "dispatched",
       createdAt: req.nowIso,
     });
+    if (!claimed.inserted) {
+      return {
+        ok: claimed.row.status === "confirmed",
+        shadow: this.shadowMode,
+        reconciledExisting: true,
+        guardVerdict: claimed.row.guardVerdict,
+        status: claimed.row.status === "confirmed" ? "confirmed" : "failed",
+        githubCommentId: claimed.row.githubObjectId,
+        renderedComment: null,
+        violations: claimed.row.status === "confirmed" ? [] : ["Outbox operation already claimed by another drain."],
+        estimatedCostUsd: veto.estimatedCostUsd,
+      };
+    }
 
     const postRes = await this.transport.postIssueComment(req.repoFullName, req.issueNumber, hardGate.renderedComment);
     if (!postRes.ok) {

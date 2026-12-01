@@ -36,6 +36,7 @@ export type NormalizedWebhookEvent =
       kind: "issue";
       deliveryId: string;
       action: string;
+      senderLogin: string | null;
       repoId: number;
       repoFullName: string;
       defaultBranch: string;
@@ -53,6 +54,7 @@ export type NormalizedWebhookEvent =
       kind: "issue_comment";
       deliveryId: string;
       action: string;
+      senderLogin: string | null;
       repoId: number;
       repoFullName: string;
       defaultBranch: string;
@@ -110,6 +112,10 @@ export function normalizeGithubWebhookEvent(
   if (!repo?.id || !repo.full_name) return null;
 
   const action = typeof payload.action === "string" ? payload.action : "";
+  const senderLogin =
+    typeof (payload.sender as { login?: unknown } | undefined)?.login === "string"
+      ? ((payload.sender as { login: string }).login)
+      : null;
 
   if (eventName === "issues") {
     const issue = payload.issue as
@@ -131,6 +137,7 @@ export function normalizeGithubWebhookEvent(
       kind: "issue",
       deliveryId,
       action,
+      senderLogin,
       repoId: repo.id,
       repoFullName: repo.full_name,
       defaultBranch: repo.default_branch ?? "main",
@@ -177,6 +184,7 @@ export function normalizeGithubWebhookEvent(
       kind: "issue_comment",
       deliveryId,
       action,
+      senderLogin,
       repoId: repo.id,
       repoFullName: repo.full_name,
       defaultBranch: repo.default_branch ?? "main",

@@ -96,7 +96,8 @@ export function createDefaultCaseSummary(title: string, author: string): CaseSum
   return {
     title,
     author,
-    currentGoal: title,
+    // Keep initial goal neutral so untrusted issue titles stay strictly inside <untrusted_external_input>.
+    currentGoal: "Initial triage — inspect untrusted issue post below",
     baseline: null,
     verifiedEvidence: [],
     falsifiedHypotheses: [],

@@ -38,8 +38,50 @@ export interface Layer05Result {
   estimatedCostUsd: number;
 }
 
-const NOOP_FOLLOWUP_RE =
-  /^(?:thanks?(?:\s+a\s+lot|\s+so\s+much|\s+everyone|\s+again)?!?|thx!?|ty!?|thank\s+you!?|lgtm!?|\+1|👍|🙏|谢谢(?:啦|了|大佬)?[！!]?|感谢(?:大佬)?[！!]?|已解决(?:，谢谢)?[！!]?|收到(?:，谢谢)?[！!]?|\s)*$/i;
+const NOOP_FOLLOWUP_PHRASES = new Set([
+  "thanks",
+  "thank you",
+  "thanks a lot",
+  "thanks so much",
+  "thanks everyone",
+  "thanks again",
+  "thx",
+  "ty",
+  "lgtm",
+  "+1",
+  "👍",
+  "🙏",
+  "谢谢",
+  "谢谢啦",
+  "谢谢了",
+  "谢谢大佬",
+  "感谢",
+  "感谢大佬",
+  "已解决",
+  "已解决 谢谢",
+  "收到",
+  "收到 谢谢",
+]);
+
+/**
+ * Linear-time deterministic no-op follow-up detector (zero nested quantifiers / zero ReDoS risk).
+ */
+export function isDeterministicNoopFollowup(rawText: string): boolean {
+  const trimmed = rawText.trim();
+  if (!trimmed || trimmed.length > 160) return false;
+  const normalized = trimmed
+    .toLowerCase()
+    .replace(/[!！.。,，~～]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return true;
+  if (NOOP_FOLLOWUP_PHRASES.has(normalized)) return true;
+  // Split into short whitespace-separated tokens and check if every token is an emoji/thanks token
+  const tokens = normalized.split(" ");
+  if (tokens.length > 6) return false;
+  const singleTokens = new Set(["thanks", "thank", "you", "so", "much", "a", "lot", "again", "thx", "ty", "lgtm", "+1", "👍", "🙏", "谢谢", "感谢", "已解决", "收到"]);
+  return tokens.every((t) => singleTokens.has(t));
+}
 
 export interface Layer05ClassifyOptions {
   issue: IssueInput;
@@ -211,8 +253,8 @@ export async function classifyLayer05(options: Layer05ClassifyOptions): Promise<
     reasons.push(`External fork/patch reference detected (${forkHint.evidence}); static inspection only.`);
   }
 
-  // 7. Fast deterministic no-op gratitude / "+1" follow-up filter
-  if (options.isFollowUpComment && issue.commentBody && NOOP_FOLLOWUP_RE.test(issue.commentBody.trim())) {
+  // 7. Fast deterministic no-op gratitude / "+1" follow-up filter (linear-time, ReDoS-safe)
+  if (options.isFollowUpComment && issue.commentBody && isDeterministicNoopFollowup(issue.commentBody)) {
     reasons.push("Deterministic no-op follow-up comment (pure thanks/+1 with no actionable request).");
     return {
       verdict: "noop_followup",

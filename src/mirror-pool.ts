@@ -50,12 +50,12 @@ export function resolveRepoDualBaseline(
     if (resolved) defaultBranch = resolved;
   }
 
-  // 2. Resolve HEAD SHA (prefer pinnedHeadRef for deterministic shadow replay, else origin/<defaultBranch>, else HEAD)
+  // 2. Resolve HEAD SHA (prefer pinnedHeadRef for deterministic shadow replay, else checked-out HEAD so baseline matches readFile/bwrap)
   const headCandidates = [
     options.pinnedHeadRef,
+    "HEAD",
     `origin/${defaultBranch}`,
     defaultBranch,
-    "HEAD",
   ].filter((c): c is string => Boolean(c));
 
   let headSha = "unknown";

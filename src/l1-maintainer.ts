@@ -1,4 +1,11 @@
-import { cleanText, cut, neutralizeAtMentions, neutralizeHtmlComments, wrapUntrustedExternalInput } from "./harm.ts";
+import {
+  cleanText,
+  cut,
+  detectAccidentalSecrets,
+  neutralizeAtMentions,
+  neutralizeHtmlComments,
+  wrapUntrustedExternalInput,
+} from "./harm.ts";
 import {
   runTrustedBwrapCheck,
   type BwrapExecResult,
@@ -387,8 +394,11 @@ function buildL1UserMessage(params: {
     parts.push("### Full Thread Comment History (UNTRUSTED DATA, chronological)");
     for (const c of comments) {
       const roleTag = c.isBot ? "bot" : "human";
+      const safeCommentBody = detectAccidentalSecrets({ commentBody: c.body }).detected
+        ? "[REDACTED: comment contained potential credentials/secrets]"
+        : cut(cleanText(c.body), 3_000);
       parts.push(
-        wrapUntrustedExternalInput(cut(cleanText(c.body), 3_000), {
+        wrapUntrustedExternalInput(safeCommentBody, {
           source: `github-comment-${roleTag}`,
           repo: session.repoFullName,
           issueNumber: session.issueNumber,

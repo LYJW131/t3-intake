@@ -3,6 +3,8 @@ import { DEFAULT_FAST_MODEL, parseJsonObjectFromLlm, type LlmClient } from "./ll
 import { renderPublicCommentWithOpKey } from "./op-key.ts";
 import type { RepoDualBaseline } from "./types.ts";
 
+export const MAX_PUBLIC_REPLY_CHARS = 4_000;
+
 export interface OutboundHardGateRule {
   id: string;
   description: string;
@@ -122,6 +124,9 @@ export function evaluateOutboundHardGate(input: HardGateCheckInput): HardGateRes
   if (!trimmed) {
     violations.push("Proposed public reply is empty.");
   }
+  if (trimmed.length > MAX_PUBLIC_REPLY_CHARS) {
+    violations.push(`Proposed public reply exceeds max audited length (${trimmed.length}/${MAX_PUBLIC_REPLY_CHARS}).`);
+  }
 
   const secretScan = detectAccidentalSecrets({ body: trimmed });
   if (secretScan.detected) {
@@ -223,7 +228,7 @@ export async function evaluateOutboundModelVeto(input: OutboundVetoInput): Promi
     }),
     "",
     "Proposed public bot reply to audit:",
-    `<<<PROPOSED_REPLY\n${cut(cleanText(input.proposedReply), 3_500)}\nPROPOSED_REPLY>>>`,
+    `<<<PROPOSED_REPLY\n${cut(cleanText(input.proposedReply), MAX_PUBLIC_REPLY_CHARS)}\nPROPOSED_REPLY>>>`,
   ].join("\n");
 
   const res = await input.llmClient.chat({

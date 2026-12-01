@@ -13,8 +13,9 @@ import {
   type GithubTransport,
 } from "../src/bot-publisher.ts";
 import { discoverHostToolchains } from "../src/bwrap-sandbox.ts";
-import { IntakeController, loadV2Config } from "../src/daemon.ts";
+import { IntakeController, loadV2Config, type L2EscalationDispatch } from "../src/daemon.ts";
 import { quote } from "../src/harm.ts";
+import { isBotActor } from "../src/jev-triage.ts";
 import type { LabelCommandRunner, LabelSpec } from "../src/labels.ts";
 import { DEFAULT_FAST_MODEL, DEFAULT_L1_MODEL, createMagpieLlmClient } from "../src/llm-client.ts";
 import type { PublicCommentRecord } from "../src/op-key.ts";
@@ -124,86 +125,171 @@ export function createLiveGithubTransport(params: {
   };
 }
 
+export interface DrainOptions {
+  nowIso?: string;
+  onEscalation?: (dispatch: L2EscalationDispatch) => Promise<void> | void;
+}
+
+const ACTIONABLE_ISSUE_ACTIONS = new Set(["opened", "edited"]);
+
 /**
  * Drains ready coalesced inbox event groups from SQLite and executes them serially.
+ * - Filters bot-authored and state-only webhooks (labeled/unlabeled/closed/reopened) so bot writes never trigger loops.
+ * - Isolates per-group errors so one disabled/failing repository never stalls other queued deliveries.
+ * - Preserves retryable release deliveries (e.g. unfetched local git tag) for retry on a subsequent tick.
  */
 export async function drainReadyInboxOnce(
   store: IntakeStore,
   controller: IntakeController,
-  nowIso = new Date().toISOString(),
+  nowOrOptions: string | DrainOptions = new Date().toISOString(),
 ): Promise<number> {
+  const opts: DrainOptions = typeof nowOrOptions === "string" ? { nowIso: nowOrOptions } : nowOrOptions;
+  const nowIso = opts.nowIso ?? new Date().toISOString();
   const groups = store.listReadyInboxGroups(nowIso);
   let processedGroups = 0;
 
   for (const group of groups) {
     const parsedEvents = group.events.map((e) => JSON.parse(e.payloadJson) as NormalizedWebhookEvent);
     const deliveryIds = group.events.map((e) => e.deliveryId);
+    let keepForRetry = false;
 
-    const releaseEvents = parsedEvents.filter((e): e is Extract<NormalizedWebhookEvent, { kind: "release" }> => e.kind === "release");
-    for (const rel of releaseEvents) {
-      if (rel.action === "published") {
-        await controller.processReleasePublished({
-          repoId: rel.repoId,
-          repoFullName: rel.repoFullName,
-          tagName: rel.tagName,
-          releaseUrl: rel.releaseUrl,
-          prerelease: rel.prerelease,
-          draft: rel.draft,
-          nowIso,
-        });
+    try {
+      const releaseEvents = parsedEvents.filter(
+        (e): e is Extract<NormalizedWebhookEvent, { kind: "release" }> => e.kind === "release",
+      );
+      for (const rel of releaseEvents) {
+        if (rel.action === "published") {
+          const outcome = await controller.processReleasePublished({
+            repoId: rel.repoId,
+            repoFullName: rel.repoFullName,
+            tagName: rel.tagName,
+            releaseUrl: rel.releaseUrl,
+            prerelease: rel.prerelease,
+            draft: rel.draft,
+            nowIso,
+          });
+          if (outcome.retryable) {
+            keepForRetry = true;
+          }
+        }
+      }
+
+      const prEvents = parsedEvents.filter(
+        (e): e is Extract<NormalizedWebhookEvent, { kind: "pull_request" }> => e.kind === "pull_request",
+      );
+      for (const pr of prEvents) {
+        if (pr.action === "closed" && pr.merged && pr.mergeCommitSha) {
+          await controller.processPullRequestMerged({
+            repoId: pr.repoId,
+            repoFullName: pr.repoFullName,
+            prNumber: pr.prNumber,
+            mergeCommitSha: pr.mergeCommitSha,
+            closingIssueNumbers: pr.closingIssueNumbers,
+            nowIso,
+          });
+        }
+      }
+
+      const issueEvents = parsedEvents.filter(
+        (e): e is Extract<NormalizedWebhookEvent, { kind: "issue" | "issue_comment" }> =>
+          e.kind === "issue" || e.kind === "issue_comment",
+      );
+      if (issueEvents.length > 0) {
+        const latest = issueEvents.at(-1)!;
+
+        // Sync state-only issue updates (closed/reopened/paused) without waking L1
+        const existingSession = store.getSession(latest.repoId, latest.issueId);
+        if (existingSession && existingSession.githubState !== latest.githubState) {
+          store.updateSession(existingSession.repoId, existingSession.issueId, {
+            githubState: latest.githubState,
+            updatedAt: nowIso,
+          });
+        }
+
+        const hasActionableIssueEvent = issueEvents.some(
+          (e) =>
+            e.kind === "issue" &&
+            ACTIONABLE_ISSUE_ACTIONS.has(e.action) &&
+            !isBotActor(e.senderLogin ?? e.author),
+        );
+        const commentEvents = issueEvents.filter(
+          (e): e is Extract<NormalizedWebhookEvent, { kind: "issue_comment" }> => e.kind === "issue_comment",
+        );
+        const hasActionableHumanComment = commentEvents.some(
+          (c) => c.action !== "deleted" && !isBotActor(c.commentAuthor),
+        );
+
+        // Persist bot/deleted comments for history without triggering a new turn
+        if (!hasActionableIssueEvent && !hasActionableHumanComment) {
+          for (const c of commentEvents) {
+            if (c.action === "deleted") {
+              store.markCommentDeleted(c.repoId, c.commentId, c.timestamp);
+            } else if (existingSession) {
+              store.upsertComment({
+                repoId: c.repoId,
+                issueId: c.issueId,
+                commentId: c.commentId,
+                author: c.commentAuthor,
+                authorAssociation: c.commentAuthorAssociation,
+                body: c.commentBody,
+                isBot: isBotActor(c.commentAuthor),
+                createdAt: c.timestamp,
+                updatedAt: c.timestamp,
+              });
+            }
+          }
+        } else {
+          const incomingComments = commentEvents.map((c) => ({
+            commentId: c.commentId,
+            author: c.commentAuthor,
+            authorAssociation: c.commentAuthorAssociation,
+            body: c.commentBody,
+            createdAt: c.timestamp,
+            updatedAt: c.timestamp,
+            deleted: c.action === "deleted",
+          }));
+
+          const turnOutcome = await controller.processIssueTurn({
+            repoId: latest.repoId,
+            issueId: latest.issueId,
+            repoFullName: latest.repoFullName,
+            issueNumber: latest.issueNumber,
+            title: latest.kind === "issue" ? latest.title : latest.issueTitle,
+            body: latest.kind === "issue" ? latest.body : latest.issueBody,
+            author: latest.kind === "issue" ? latest.author : latest.issueAuthor,
+            githubState: latest.githubState,
+            existingLabels: latest.labels,
+            incomingComments,
+            isFollowUpComment: hasActionableHumanComment && !hasActionableIssueEvent,
+            nowIso,
+          });
+
+          if (turnOutcome.l2Escalation) {
+            if (opts.onEscalation) {
+              await opts.onEscalation(turnOutcome.l2Escalation);
+            } else {
+              console.log(
+                `[L2-ESCALATION] ${quote(`${turnOutcome.repo}#${turnOutcome.issueNumber}`)} routeMode=${quote(turnOutcome.l2Escalation.routeMode)} coordinator=${quote(turnOutcome.l2Escalation.targetCoordinatorThreadId)} deferred=${turnOutcome.l2Escalation.deferredByConcurrencyCap}`,
+              );
+            }
+          }
+        }
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.startsWith("Repository not enabled in v2 config:")) {
+        // Safely discard deliveries for repositories disabled after enqueue so shared queue never stalls
+        console.warn(`Skipping disabled repository delivery: ${quote(msg)}`);
+      } else {
+        console.error(`Inbox group failed for ${quote(`${group.repoFullName}#${group.issueNumber ?? "event"}`)}: ${quote(msg)}`);
+        keepForRetry = true;
       }
     }
 
-    const prEvents = parsedEvents.filter((e): e is Extract<NormalizedWebhookEvent, { kind: "pull_request" }> => e.kind === "pull_request");
-    for (const pr of prEvents) {
-      if (pr.action === "closed" && pr.merged && pr.mergeCommitSha) {
-        await controller.processPullRequestMerged({
-          repoId: pr.repoId,
-          repoFullName: pr.repoFullName,
-          prNumber: pr.prNumber,
-          mergeCommitSha: pr.mergeCommitSha,
-          closingIssueNumbers: pr.closingIssueNumbers,
-          nowIso,
-        });
-      }
+    if (!keepForRetry) {
+      store.markInboxEventsProcessed(deliveryIds, nowIso);
+      processedGroups += 1;
     }
-
-    const issueEvents = parsedEvents.filter(
-      (e): e is Extract<NormalizedWebhookEvent, { kind: "issue" | "issue_comment" }> =>
-        e.kind === "issue" || e.kind === "issue_comment",
-    );
-    if (issueEvents.length > 0) {
-      const latest = issueEvents.at(-1)!;
-      const incomingComments = issueEvents
-        .filter((e): e is Extract<NormalizedWebhookEvent, { kind: "issue_comment" }> => e.kind === "issue_comment")
-        .map((c) => ({
-          commentId: c.commentId,
-          author: c.commentAuthor,
-          authorAssociation: c.commentAuthorAssociation,
-          body: c.commentBody,
-          createdAt: c.timestamp,
-          updatedAt: c.timestamp,
-          deleted: c.action === "deleted",
-        }));
-
-      await controller.processIssueTurn({
-        repoId: latest.repoId,
-        issueId: latest.issueId,
-        repoFullName: latest.repoFullName,
-        issueNumber: latest.issueNumber,
-        title: latest.kind === "issue" ? latest.title : latest.issueTitle,
-        body: latest.kind === "issue" ? latest.body : latest.issueBody,
-        author: latest.kind === "issue" ? latest.author : latest.issueAuthor,
-        githubState: latest.githubState,
-        existingLabels: latest.labels,
-        incomingComments,
-        isFollowUpComment: incomingComments.length > 0 && !issueEvents.some((e) => e.kind === "issue" && e.action === "opened"),
-        nowIso,
-      });
-    }
-
-    store.markInboxEventsProcessed(deliveryIds, nowIso);
-    processedGroups += 1;
   }
 
   return processedGroups;
@@ -213,6 +299,7 @@ export async function runDaemonCli(argv: string[]): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     strict: true,
+    allowNegative: true,
     options: {
       port: { type: "string", default: process.env.INTAKE_PORT ?? "8787" },
       host: { type: "string", default: "127.0.0.1" },
@@ -232,8 +319,10 @@ export async function runDaemonCli(argv: string[]): Promise<number> {
     { localOverridePath: values["local-config"] },
   );
 
-  const defaultDbPath = path.join(os.homedir(), ".local/share/t3-intake/intake.db");
-  const dbPath = values.db || localOverride.dbPath || defaultDbPath;
+  // Separate default shadow DB so shadow testing never consumes live deliveries or reply budgets
+  const defaultDbName = values.shadow ? "intake-shadow.db" : "intake.db";
+  const defaultDbPath = path.join(os.homedir(), ".local/share/t3-intake", defaultDbName);
+  const dbPath = values.db || (values.shadow ? defaultDbPath : localOverride.dbPath || defaultDbPath);
   const store = new IntakeStore(dbPath);
   const llm = createMagpieLlmClient({ baseUrl: localOverride.magpieBaseUrl });
   const webhookSecret = process.env.INTAKE_WEBHOOK_SECRET || localOverride.webhookSecret || "";
@@ -317,11 +406,21 @@ export async function runDaemonCli(argv: string[]): Promise<number> {
     res.writeHead(404).end("not found");
   });
 
-  const drainTimer = setInterval(() => {
-    void drainReadyInboxOnce(store, controller).catch((err) => {
-      console.error(`Drain loop error: ${quote(err instanceof Error ? err.message : String(err))}`);
-    });
-  }, 5_000);
+  // Serialize drain ticks so long-running L1 turns never overlap with the next 5s tick
+  let drainInFlight: Promise<void> | null = null;
+  const triggerSerializedDrain = () => {
+    if (drainInFlight) return;
+    drainInFlight = drainReadyInboxOnce(store, controller)
+      .then(() => {})
+      .catch((err) => {
+        console.error(`Drain loop error: ${quote(err instanceof Error ? err.message : String(err))}`);
+      })
+      .finally(() => {
+        drainInFlight = null;
+      });
+  };
+
+  const drainTimer = setInterval(triggerSerializedDrain, 5_000);
   drainTimer.unref();
 
   const port = Number(values.port) || 8787;
@@ -335,8 +434,10 @@ export async function runDaemonCli(argv: string[]): Promise<number> {
     process.on("SIGINT", () => {
       clearInterval(drainTimer);
       server.close(() => {
-        store.close();
-        resolve();
+        Promise.resolve(drainInFlight).finally(() => {
+          store.close();
+          resolve();
+        });
       });
     });
   });

@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { BotPublisher, PublishCommentOutcome } from "./bot-publisher.ts";
 import type { SandboxMount, ToolchainPaths } from "./bwrap-sandbox.ts";
+import { detectAccidentalSecrets } from "./harm.ts";
 import { classifyLayer05, type Layer05Result } from "./layer05-classifier.ts";
 import { runL1MaintainerTurn, type L1TurnResult } from "./l1-maintainer.ts";
 import type { LlmClient } from "./llm-client.ts";
@@ -104,13 +105,14 @@ export interface ProcessIssueTurnOutcome {
 export interface ReleaseProcessOutcome {
   repo: string;
   tagName: string;
+  retryable: boolean;
   notifiedIssues: Array<{
     issueNumber: number;
     mergeCommitSha: string;
     proofDetail: string;
     publishOutcome: PublishCommentOutcome;
   }>;
-  skippedIssues: Array<{ issueNumber: number; reason: string }>;
+  skippedIssues: Array<{ issueNumber: number; reason: string; retryableError?: boolean }>;
 }
 
 export interface IntakeControllerOptions {
@@ -291,7 +293,7 @@ export class IntakeController {
       nowIso,
     });
 
-    // Persist incremental comments (supports edits & deletions)
+    // Persist incremental comments (supports edits & deletions; redacts accidental secrets before persistence)
     let latestIncomingCommentId = 0;
     let combinedNewCommentBody = "";
     let latestCommentAuthor: string | null = null;
@@ -300,13 +302,15 @@ export class IntakeController {
       if (c.deleted) {
         this.store.markCommentDeleted(params.repoId, c.commentId, c.updatedAt ?? nowIso);
       } else {
+        const hasSecret = !isBot && detectAccidentalSecrets({ commentBody: c.body }).detected;
+        const storedBody = hasSecret ? "[REDACTED: accidental secret/credential detected]" : c.body;
         this.store.upsertComment({
           repoId: params.repoId,
           issueId: params.issueId,
           commentId: c.commentId,
           author: c.author,
           authorAssociation: c.authorAssociation ?? null,
-          body: c.body,
+          body: storedBody,
           isBot,
           createdAt: c.createdAt,
           updatedAt: c.updatedAt ?? c.createdAt,
@@ -318,6 +322,39 @@ export class IntakeController {
         }
       }
     }
+
+    // If this was a follow-up comment trigger containing ONLY bot/deleted comments, never wake Layer 0.5 or L1.
+    if (params.isFollowUpComment && !combinedNewCommentBody) {
+      return {
+        repo: params.repoFullName,
+        issueNumber: params.issueNumber,
+        session,
+        layer05: {
+          verdict: "ignore",
+          wakeL1: false,
+          allowPublicReply: false,
+          tightenedAudit: false,
+          targetPhase: null,
+          addFlags: [],
+          authorTrust: "bot",
+          harmMatches: [],
+          secretMatches: [],
+          forkDetected: false,
+          modelBackend: "deterministic",
+          modelDegraded: false,
+          reasons: ["Ignored bot-only or deleted follow-up comment delivery."],
+          estimatedCostUsd: 0,
+        },
+        l1: null,
+        publishOutcome: null,
+        l2Escalation: null,
+        finalPhase: session.phase,
+        dispatcherAlert: null,
+      };
+    }
+
+    // Preserve merged_pending_release invariant: follow-up comments must NOT overwrite pending release notice phase.
+    const preservePendingRelease = session.pendingReleaseNotice || session.phase === "merged_pending_release";
 
     const issueInput: IssueInput = {
       repo: params.repoFullName,
@@ -334,7 +371,12 @@ export class IntakeController {
       existingLabels: [...params.existingLabels],
     };
 
-    // 1. Layer 0.5 Local Pre-Classifier
+    const dayUtc = nowIso.slice(0, 10);
+    // Check daily budget cap (Budget 3) BEFORE invoking any paid Layer 0.5 or Layer 1 models!
+    const preCheckDailyUsage = this.store.getDailyBudgetUsage(dayUtc);
+    const budgetExhausted = preCheckDailyUsage.estimatedCostUsd >= this.reposConfig.defaults.dailyModelBudgetUsd;
+
+    // 1. Layer 0.5 Local Pre-Classifier (skip paid Stage B model if daily cap already reached)
     const layer05 = await classifyLayer05({
       issue: issueInput,
       isFollowUpComment: Boolean(params.isFollowUpComment && combinedNewCommentBody),
@@ -342,10 +384,9 @@ export class IntakeController {
       ignoreLabels: repoConfig.ignoreLabels,
       llmClient: this.fastLlmClient,
       model: this.fastModel,
-      skipModel: this.skipLayer05Model,
+      skipModel: this.skipLayer05Model || budgetExhausted,
     });
 
-    const dayUtc = nowIso.slice(0, 10);
     if (layer05.estimatedCostUsd > 0) {
       this.store.recordDailyBudgetUsage(dayUtc, 0, layer05.estimatedCostUsd, nowIso);
     }
@@ -356,7 +397,7 @@ export class IntakeController {
       let dispatcherAlert: string | null = null;
 
       if (layer05.targetPhase) {
-        finalPhase = layer05.targetPhase;
+        finalPhase = preservePendingRelease ? "merged_pending_release" : layer05.targetPhase;
         const summary: CaseSummary = {
           ...session.caseSummary,
           turnHistory: [
@@ -390,7 +431,7 @@ export class IntakeController {
           }),
           nowIso,
         });
-        if (finalPhase === "needs_human") {
+        if (layer05.targetPhase === "needs_human") {
           dispatcherAlert = `[needs-human] ${params.repoFullName}#${params.issueNumber}: ${layer05.reasons.join("; ")}`;
         }
       } else if (layer05.verdict === "noop_followup" && latestIncomingCommentId > 0) {
@@ -413,11 +454,12 @@ export class IntakeController {
       };
     }
 
-    // Check daily budget cap (Budget 3)
+    // Check daily budget cap (Budget 3) before waking Layer 1
     const dailyUsage = this.store.getDailyBudgetUsage(dayUtc);
     if (dailyUsage.estimatedCostUsd >= this.reposConfig.defaults.dailyModelBudgetUsd) {
+      const capPhase: SessionPhase = preservePendingRelease ? "merged_pending_release" : "needs_human";
       session = this.store.updateSession(session.repoId, session.issueId, {
-        phase: "needs_human",
+        phase: capPhase,
         updatedAt: nowIso,
       });
       return {
@@ -428,29 +470,31 @@ export class IntakeController {
         l1: null,
         publishOutcome: null,
         l2Escalation: null,
-        finalPhase: "needs_human",
+        finalPhase: capPhase,
         dispatcherAlert: `Daily model budget cap reached ($${dailyUsage.estimatedCostUsd.toFixed(2)}).`,
       };
     }
 
-    // Transition into `investigating`
-    session = this.store.updateSession(session.repoId, session.issueId, {
-      phase: "investigating",
-      updatedAt: nowIso,
-    });
-    await this.publisher.syncIntakeLabels({
-      repoFullName: params.repoFullName,
-      issueNumber: params.issueNumber,
-      targetProgress: "intake: investigating",
-      addFlags: layer05.addFlags,
-      opId: buildDeterministicOpId({
-        repo: params.repoFullName,
+    // Transition into `investigating` unless preserving `merged_pending_release`
+    if (!preservePendingRelease) {
+      session = this.store.updateSession(session.repoId, session.issueId, {
+        phase: "investigating",
+        updatedAt: nowIso,
+      });
+      await this.publisher.syncIntakeLabels({
+        repoFullName: params.repoFullName,
         issueNumber: params.issueNumber,
-        actionType: "sync_intake_labels",
-        discriminator: `investigating-${latestIncomingCommentId}`,
-      }),
-      nowIso,
-    });
+        targetProgress: "intake: investigating",
+        addFlags: layer05.addFlags,
+        opId: buildDeterministicOpId({
+          repo: params.repoFullName,
+          issueNumber: params.issueNumber,
+          actionType: "sync_intake_labels",
+          discriminator: `investigating-${latestIncomingCommentId}`,
+        }),
+        nowIso,
+      });
+    }
 
     // 2. Build read-only multi-repo mirror pool + Dual Baseline (HEAD + Release Tag)
     const { pool, mounts, primaryDir } = this.buildMirrorsForRepo(repoConfig);
@@ -563,8 +607,12 @@ export class IntakeController {
         nowIso,
       });
 
+      if (publishOutcome.estimatedCostUsd > 0) {
+        this.store.recordDailyBudgetUsage(dayUtc, 0, publishOutcome.estimatedCostUsd, nowIso);
+      }
+
       if (publishOutcome.ok) {
-        finalPhase = l1.proposal.targetPhase;
+        finalPhase = preservePendingRelease ? "merged_pending_release" : l1.proposal.targetPhase;
         // Record bot's own confirmed reply into issue_comments so next turn sees full thread!
         if (publishOutcome.renderedComment && publishOutcome.githubCommentId) {
           const cid = Number(publishOutcome.githubCommentId);
@@ -629,6 +677,9 @@ export class IntakeController {
           allowedLinkDomains: repoConfig.allowedLinkDomains,
           nowIso,
         });
+        if (publishOutcome.estimatedCostUsd > 0) {
+          this.store.recordDailyBudgetUsage(dayUtc, 0, publishOutcome.estimatedCostUsd, nowIso);
+        }
         if (publishOutcome.ok && publishOutcome.renderedComment && publishOutcome.githubCommentId) {
           const cid = Number(publishOutcome.githubCommentId);
           if (Number.isSafeInteger(cid)) {
@@ -775,7 +826,7 @@ export class IntakeController {
     const nowIso = params.nowIso ?? new Date().toISOString();
     const repoConfig = this.reposConfig.repos[params.repoFullName];
     if (!repoConfig) {
-      return { repo: params.repoFullName, tagName: params.tagName, notifiedIssues: [], skippedIssues: [] };
+      return { repo: params.repoFullName, tagName: params.tagName, retryable: false, notifiedIssues: [], skippedIssues: [] };
     }
     const { primaryDir } = this.buildMirrorsForRepo(repoConfig);
     const repoDir = params.repoDirOverride ?? primaryDir;
@@ -783,12 +834,13 @@ export class IntakeController {
       return {
         repo: params.repoFullName,
         tagName: params.tagName,
+        retryable: true,
         notifiedIssues: [],
-        skippedIssues: [{ issueNumber: 0, reason: `Missing local mirror directory for ${params.repoFullName}` }],
+        skippedIssues: [{ issueNumber: 0, reason: `Missing local mirror directory for ${params.repoFullName}`, retryableError: true }],
       };
     }
 
-    const { matched, skipped } = findVerifiedReleaseCallbacks({
+    const { matched, skipped, hasRetryableError } = findVerifiedReleaseCallbacks({
       store: this.store,
       repoId: params.repoId,
       repoDir,
@@ -799,6 +851,7 @@ export class IntakeController {
       checker: this.ancestorChecker,
     });
 
+    const dayUtc = nowIso.slice(0, 10);
     const notifiedIssues: ReleaseProcessOutcome["notifiedIssues"] = [];
     for (const cand of matched) {
       const baseline = this.getDualBaseline(params.repoFullName, repoConfig, repoDir, nowIso);
@@ -821,6 +874,10 @@ export class IntakeController {
         allowedLinkDomains: repoConfig.allowedLinkDomains,
         nowIso,
       });
+
+      if (publishOutcome.estimatedCostUsd > 0) {
+        this.store.recordDailyBudgetUsage(dayUtc, 0, publishOutcome.estimatedCostUsd, nowIso);
+      }
 
       if (publishOutcome.ok) {
         this.store.updateSession(cand.session.repoId, cand.session.issueId, {
@@ -855,6 +912,7 @@ export class IntakeController {
     return {
       repo: params.repoFullName,
       tagName: params.tagName,
+      retryable: hasRetryableError,
       notifiedIssues,
       skippedIssues: skipped,
     };
