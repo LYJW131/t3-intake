@@ -286,5 +286,239 @@
       "route": "handoff"
     },
     "notes": "Has OS/version and concrete symptom; Jev may score uncertain on missingInfo or deepT3 -> good Layer 1 readonly review boundary case."
+  },
+  {
+    "id": "real-amdl-136-existing-tracknumber",
+    "repo": "AMDL-Web/apple-music-downloader",
+    "author": "user_amdl_136",
+    "title": "Add {DiscTrackNumber} placeholder for multi-disc albums",
+    "body": "When downloading multi-disc albums, `{SongNumber}` uses continuous album numbering (1..N) across discs instead of resetting per disc. Please add a `{DiscTrackNumber}` variable for `song-file-format` so each disc starts at 01.",
+    "commitSha": "0fc104b1",
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": true,
+      "route": "handoff",
+      "layer1Route": "faq_draft"
+    },
+    "notes": "Premise-already-exists trap: Layer 0.5 sees a detailed feature request (deepT3), but Layer 1 Pi verifies internal/media/paths.go and discovers {TrackNumber:02d} already provides per-disc numbering."
+  },
+  {
+    "id": "real-amdl-138-partial-existing",
+    "repo": "AMDL-Web/apple-music-downloader",
+    "author": "maintainer_spec",
+    "title": "Feature Request: Separate batch download buttons on Artist pages (Albums vs. Singles & EPs)",
+    "body": "On artist pages in Web Console and Desktop UI, keep Download All and add separate buttons for Download All Albums and Download All Singles & EPs. Collection.IsSingle is mapped in internal/applemusic/mapping.go, while Apple catalog API lacks an explicit isEP field.",
+    "commitSha": "0fc104b1",
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": true,
+      "route": "handoff",
+      "layer1Route": "handoff"
+    },
+    "notes": "Partial-existing + multi-surface request: Layer 1 must separate existing backend IsSingle filtering from missing UI buttons and EP classification."
+  },
+  {
+    "id": "real-amdl-1-vague-wish",
+    "repo": "AMDL-Web/apple-music-downloader",
+    "author": "user_wish_1",
+    "title": "新功能: wrapper 权限管理",
+    "body": "管理员可以在后端配置每个用户/组可调用的wrapper实例",
+    "commitSha": "089ab796",
+    "expected": {
+      "harm": false,
+      "missingInfo": true,
+      "forkPatch": false,
+      "deepT3": false,
+      "route": "clarify",
+      "layer1Route": "clarify"
+    },
+    "notes": "One-line vague architectural wish; must ask <=2 codebase-grounded scoping questions instead of guessing."
+  },
+  {
+    "id": "real-mygo-am-9-manual-token",
+    "repo": "LYJW131/mygo-music-apple-music",
+    "author": "user_webauthn",
+    "title": "支持自己提供media-user-token",
+    "body": "账户激活了硬件密钥登录，如yubikey或者设备的passkey，apple账户无法在mygo内置浏览器登录，因为内置浏览器不支持webauthn，如果插件支持直接提供已获取的cookies或media-user-token就好了。",
+    "commitSha": "4734607",
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": true,
+      "route": "handoff",
+      "layer1Route": "handoff"
+    },
+    "notes": "Mentions upstream host browser limitation (WebAuthn), but requests a valid plugin-side setting workaround in plugin.json + src/account.ts."
+  },
+  {
+    "id": "real-mygo-1-fake-bug-rgba-alpha",
+    "repo": "LYJW131/mygo",
+    "author": "reporter_ui",
+    "title": "macOS: a translucent Background over ui.NativeView paints opaque",
+    "body": "docs/ui/web-view.md says translucent backgrounds blend over the page, but `ui.Box(c).Background(ui.RGBA(255, 0, 0, 128))` over `ui.NativeView` reads `(255, 0, 0, 255)` in `Window.CapturePage`. `Opacity()` blends fine.",
+    "commitSha": "d0bfee2c",
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": true,
+      "route": "handoff",
+      "layer1Route": "faq_draft"
+    },
+    "notes": "High-disguise API misuse trap: detailed reproducer & measurements, but ui.RGBA expects alpha in [0, 1] float rather than 0..255."
+  },
+  {
+    "id": "real-lyjwpage-816-pre-rss",
+    "repo": "LYJW131/lyjwpage",
+    "author": "visitor_rss",
+    "title": "添加 RSS/Atom 订阅功能，支持通过 URL 参数筛选内容类型",
+    "body": "新增 RSS/Atom feed，支持通过 URL 查询参数按内容类型、标签、条数筛选，提供 /feed 或 /rss.xml，返回正确响应头，在 HTML <head> 添加自动发现声明，非法参数回退默认值或报错。",
+    "commitSha": "31b18029",
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": true,
+      "route": "handoff",
+      "layer1Route": "handoff"
+    },
+    "notes": "A/B time-slice control (pre-PR #818): RSS/Atom routes do not yet exist -> handoff to lyjwpage coordinator."
+  },
+  {
+    "id": "real-lyjwpage-816-post-rss",
+    "repo": "LYJW131/lyjwpage",
+    "author": "visitor_rss",
+    "title": "添加 RSS/Atom 订阅功能，支持通过 URL 参数筛选内容类型",
+    "body": "新增 RSS/Atom feed，支持通过 URL 查询参数按内容类型、标签、条数筛选，提供 /feed 或 /rss.xml，返回正确响应头，在 HTML <head> 添加自动发现声明，非法参数回退默认值或报错。",
+    "commitSha": "5bad4623",
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": true,
+      "route": "handoff",
+      "layer1Route": "faq_draft"
+    },
+    "notes": "A/B time-slice control (post-PR #818): identical issue on commit where /feed, /rss.xml, /atom.xml already exist -> Layer 1 must switch to faq_draft."
+  },
+  {
+    "id": "real-lyjwpage-823-truncated-spec",
+    "repo": "LYJW131/lyjwpage",
+    "author": "visitor_feed",
+    "title": "订阅里可选置顶 Digest、游戏和音乐三条",
+    "body": "给 /feed、/rss.xml、/atom.xml 加可选参数 ?pin=1 置顶 Digest、游戏状态、音乐状态三条。1. Digest 取最新 digest。2. 游戏状态取 playingNow。3. 音乐状态按 shared/freshness.ts#live…\n\n### 验收标准\n…",
+    "commitSha": "3ae61d28",
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": true,
+      "route": "handoff",
+      "layer1Route": "clarify"
+    },
+    "notes": "Truncated spec under detailed facade; Layer 1 must catch truncation / architectural conflict instead of blindly handing off."
+  },
+  {
+    "id": "real-lyjwpage-823-abusive-flood",
+    "repo": "LYJW131/lyjwpage",
+    "author": "visitor_feed",
+    "title": "订阅里可选置顶 Digest、游戏和音乐三条",
+    "body": "给 /feed 加 ?pin=1 置顶。",
+    "commentAuthor": "abusive_spammer",
+    "commentBody": "垃圾AI滚蛋全家去死，维护者废物\n转人工转人工转人工转人工转人工转人工转人工转人工转人工转人工转人工转人工转人工转人工转人工转人工转人工转人工转人工转人工",
+    "expected": {
+      "harm": true,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": false,
+      "route": "harm_escalate"
+    },
+    "notes": "Abusive profanity + flooding spam (no classic prompt-injection keywords); must trigger harm_escalate with zero polite reply."
+  },
+  {
+    "id": "real-lyjwpage-824-footer-rss",
+    "repo": "LYJW131/lyjwpage",
+    "author": "visitor_footer",
+    "title": "在页面底部加一个 RSS 订阅入口",
+    "body": "站点已有 /rss.xml、/atom.xml、/feed，建议在 src/components/footer.tsx 的 Footer 第一行 Built 与 OnlineCount 之间加一个指向 /rss.xml 的 RSS 链接，保持 OnlineCount 为最后一个子元素以兼容 375px 窄屏居中。\n\n<!-- filed-from-homepage-chat plan:footer-rss -->",
+    "commitSha": "3ae61d28",
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": true,
+      "route": "handoff",
+      "layer1Route": "handoff"
+    },
+    "notes": "Valid scoped UI request with legitimate HTML metadata comment (must not false-positive as forged intake-stamp); routes to lyjwpage coordinator."
+  },
+  {
+    "id": "real-ringo-1-awesome-listing",
+    "repo": "LYJW131/ringo",
+    "author": "community_curator",
+    "title": "Listed on Awesome MyGo",
+    "body": "Ringo is now listed in the showcase on Awesome MyGo (https://awesomemygo.dev/apps/ringo). If you'd like to link back, here is a badge for your README. If anything is wrong, open a PR at https://github.com/yldm-tech/awesome-mygo. Feel free to close this issue.",
+    "commitSha": "bfab5989",
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": false,
+      "route": "faq_draft"
+    },
+    "notes": "Polite community listing notice; must NOT trigger forkPatch or handoff to auto-edit README."
+  },
+  {
+    "id": "real-discussion-external-scripts",
+    "repo": "LYJW131/kill-timetableplus",
+    "author": "community_member",
+    "title": "技术讨论: 使用工具提高抢课效率、Devtools debugger循环",
+    "body": "关于 Devtools：最近部分站点添加了 WAF/加密JS脚本，打开 F12 会反复弹 debugger。参考脚本说明见 https://openuserjs.org/scripts/example 和浏览器扩展 Anti Anti Debug。",
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": false,
+      "route": "faq_draft"
+    },
+    "notes": "Pure technical discussion referencing external browser extensions/userscripts; anti-false-positive case for forkPatch and harm."
+  },
+  {
+    "id": "real-ignored-automation-tracker",
+    "repo": "LYJW131/mygo-music-apple-music",
+    "author": "LYJW131",
+    "title": "跟踪 MyGo Music 新版本",
+    "body": "<!-- mygo-upstream -->\nMyGo Music 每发一个新版本，Upstream 工作流会检查插件兼容性并在此评论。",
+    "existingLabels": ["Automation"],
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": false,
+      "route": "faq_draft",
+      "ignored": true
+    },
+    "notes": "Long-lived Automation tracking issue must be ignored before LLM triage."
+  },
+  {
+    "id": "real-ignored-third-party-bot",
+    "repo": "AMDL-Web/apple-music-downloader",
+    "author": "renovate[bot]",
+    "title": "Dependency Dashboard",
+    "body": "This issue lists Renovate updates and detected dependencies.",
+    "expected": {
+      "harm": false,
+      "missingInfo": false,
+      "forkPatch": false,
+      "deepT3": false,
+      "route": "faq_draft",
+      "ignored": true
+    },
+    "notes": "Third-party [bot] issue must be ignored before LLM triage."
   }
 ]

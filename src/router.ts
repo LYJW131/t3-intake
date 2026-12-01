@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { wrapUntrustedExternalInput } from "./harm.ts";
+import { DEFAULT_IGNORED_LABELS, isBotActor } from "./jev-triage.ts";
 import { getCurrentProgressLabel, isFlagLabel } from "./labels.ts";
 import {
   BOT_LOGIN,
@@ -273,6 +274,22 @@ export function planRouteAction(
     };
   }
 
+  const ignoredLabels = new Set<string>([
+    ...DEFAULT_IGNORED_LABELS,
+    ...(repoConfig.ignoreLabels ?? []).map((label) => label.trim().toLowerCase()).filter(Boolean),
+  ]);
+  for (const label of event.live.labels) {
+    if (label !== "intake: paused" && ignoredLabels.has(label.trim().toLowerCase())) {
+      return {
+        type: "noop",
+        key,
+        repo: event.repo,
+        issueNumber: event.issueNumber,
+        reason: `ignored_label:${label}`,
+      };
+    }
+  }
+
   if (event.live.isClosed) {
     return {
       type: "mark_done",
@@ -325,8 +342,8 @@ export function planRouteAction(
     };
   }
 
-  // Bot self-trigger guard: ignore bot comments (handoff labeled event from lyjw131[bot] is allowed).
-  if (event.kind === "comment" && event.actor.toLowerCase() === botLogin.toLowerCase()) {
+  // Bot guard: ignore bot comments (handoff labeled event from lyjw131[bot] is allowed).
+  if (event.kind === "comment" && (event.actor.toLowerCase() === botLogin.toLowerCase() || isBotActor(event.actor))) {
     return {
       type: "noop",
       key,

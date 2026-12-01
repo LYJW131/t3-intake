@@ -10,7 +10,8 @@ permissions: {}
 
 jobs:
   intake:
-    if: ${{ (github.event_name == 'issues' && github.actor != 'lyjw131[bot]') || (github.event_name == 'issue_comment' && !github.event.issue.pull_request && github.event.comment.user.login != 'lyjw131[bot]') }}
+    # Skip lyjw131[bot], third-party [bot] accounts, Automation tracking issues, and paused issues.
+    if: "${{ !contains(github.event.issue.labels.*.name, 'Automation') && !contains(github.event.issue.labels.*.name, 'intake: paused') && ((github.event_name == 'issues' && !endsWith(github.actor, '[bot]')) || (github.event_name == 'issue_comment' && !github.event.issue.pull_request && !endsWith(github.event.comment.user.login, '[bot]'))) }}"
     permissions:
       contents: read
       issues: read

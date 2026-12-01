@@ -110,6 +110,7 @@ export interface RepoConfig {
   maxAutoTurns: number;
   enableReadonlyReview: boolean;
   enableSandboxExec: boolean;
+  ignoreLabels?: string[];
   notes?: string;
 }
 

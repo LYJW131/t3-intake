@@ -19,12 +19,12 @@ import { quote } from "../src/harm.ts";
 import {
   DEFAULT_JEV_THRESHOLDS,
   callJevTriage,
+  checkPreTriageIgnore,
   evaluateTriage,
   type TriageDecision,
 } from "../src/jev-triage.ts";
 import { loadRepoContext } from "../src/repo-context.ts";
 import {
-  BOT_LOGIN,
   type ContributorRegistry,
   type IntakeStampV1,
   type IssueInput,
@@ -183,12 +183,6 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
     return 2;
   }
 
-  const botLogin = BOT_LOGIN;
-  if ((issue.commentAuthor ?? issue.author).toLowerCase() === botLogin.toLowerCase()) {
-    console.log(`Skipped self-triggered event from ${quote(botLogin)}.`);
-    return 0;
-  }
-
   const reposConfig = JSON.parse(fs.readFileSync(values["repos-config"], "utf8")) as ReposConfigFile;
   const contributors = JSON.parse(fs.readFileSync(values.contributors, "utf8")) as ContributorRegistry;
   const thresholds: JevThresholdsConfig = fs.existsSync(values.thresholds)
@@ -196,6 +190,29 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
     : DEFAULT_JEV_THRESHOLDS;
 
   const repoConfig = reposConfig.repos[issue.repo];
+  const preIgnore = checkPreTriageIgnore(issue, {
+    contributors,
+    ignoreLabels: repoConfig?.ignoreLabels,
+  });
+  if (preIgnore.ignored) {
+    if (env.GITHUB_OUTPUT) {
+      fs.appendFileSync(
+        env.GITHUB_OUTPUT,
+        formatGithubOutputs({
+          route: "ignored",
+          target_label: "",
+          needs_readonly_review: "false",
+          needs_sandbox_run: "false",
+          jev_degraded: "false",
+          triage_backend: "ignored",
+        }),
+      );
+    }
+    console.log(
+      `Skipped ignored event for ${quote(`${issue.repo}#${issue.issueNumber}`)}: reason=${quote(preIgnore.reason)}.`,
+    );
+    return 0;
+  }
   const replyGate: ReplyGatePolicy = repoConfig?.replyGate ?? reposConfig.defaults.replyGate;
   const orchestratorRoot = path.resolve(path.dirname(values["repos-config"]), "..");
   const repoContext = loadRepoContext({ alias: repoConfig?.alias, orchestratorRoot });

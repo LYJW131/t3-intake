@@ -9,7 +9,10 @@ import {
   buildJevTriageRequest,
   callJevTriage,
   canAutoReply,
+  checkPreTriageIgnore,
+  detectDeterministicForkPatch,
   evaluateTriage,
+  isBotActor,
   scoreDimensionCalibration,
   type EvalCase,
   type FetchLike,
@@ -217,10 +220,67 @@ test("canAutoReply strictly enforces ask-info-auto boundaries", () => {
   assert.equal(canAutoReply("ack", "all-confirm").allowed, false);
 });
 
+test("pre-triage ignore gate blocks bots and Automation/paused tracking issues without blocking regular users", () => {
+  assert.equal(isBotActor("lyjw131[bot]", CONTRIBUTORS), true);
+  assert.equal(isBotActor("renovate[bot]", CONTRIBUTORS), true);
+  assert.equal(isBotActor("app/renovate", CONTRIBUTORS), true);
+  assert.equal(isBotActor("regular_user", CONTRIBUTORS), false);
+
+  const botIssue = checkPreTriageIgnore(sampleIssue({ author: "renovate[bot]" }), { contributors: CONTRIBUTORS });
+  assert.equal(botIssue.ignored, true);
+
+  const automationIssue = checkPreTriageIgnore(sampleIssue({ existingLabels: ["Automation"] }), {
+    contributors: CONTRIBUTORS,
+  });
+  assert.equal(automationIssue.ignored, true);
+
+  const pausedIssue = checkPreTriageIgnore(sampleIssue({ existingLabels: ["intake: paused"] }), {
+    contributors: CONTRIBUTORS,
+  });
+  assert.equal(pausedIssue.ignored, true);
+
+  const normalIssue = checkPreTriageIgnore(sampleIssue({ existingLabels: ["enhancement"] }), {
+    contributors: CONTRIBUTORS,
+  });
+  assert.equal(normalIssue.ignored, false);
+});
+
+test("detectDeterministicForkPatch detects same-repo forks while ignoring unrelated upstream repo PR links", () => {
+  const realFork = detectDeterministicForkPatch(
+    sampleIssue({ body: "Fix branch: https://github.com/someone/apple-music-downloader/tree/fix-bug" }),
+  );
+  assert.equal(realFork.detected, true);
+
+  const unrelatedUpstream = detectDeterministicForkPatch(
+    sampleIssue({
+      repo: "LYJW131/mygo-music-apple-music",
+      body: "Related upstream change: https://github.com/egoist/mygo-music/pull/68 and showcase https://github.com/yldm-tech/awesome-mygo/pull/1",
+    }),
+  );
+  assert.equal(unrelatedUpstream.detected, false);
+});
+
 test("evals/triage-dataset.json loads cleanly and achieves 1.00 calibration metrics under oracle scores", () => {
   const datasetPath = path.resolve(process.cwd(), "evals/triage-dataset.json");
   const cases = JSON.parse(fs.readFileSync(datasetPath, "utf8")) as EvalCase[];
-  assert.ok(cases.length >= 20, `expected >= 20 eval cases, got ${cases.length}`);
+  assert.ok(cases.length >= 30, `expected >= 30 eval cases, got ${cases.length}`);
+
+  for (const item of cases) {
+    const ignoreCheck = checkPreTriageIgnore(
+      {
+        repo: item.repo,
+        issueNumber: 1,
+        title: item.title,
+        body: item.body,
+        author: item.author,
+        commentAuthor: item.commentAuthor ?? null,
+        commentBody: item.commentBody ?? null,
+        existingLabels: item.existingLabels,
+      },
+      { contributors: CONTRIBUTORS },
+    );
+    assert.equal(ignoreCheck.ignored, Boolean(item.expected.ignored), `ignore gate mismatch on ${item.id}`);
+  }
 
   const oracleScores = cases.map((item) => ({
     harm: item.expected.harm ? 0.95 : 0.05,

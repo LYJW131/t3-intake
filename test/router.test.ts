@@ -479,6 +479,67 @@ test("CLI smoke test: intake-triage.ts + intake-publish.ts --dry-run work end-to
 
     const publishCode = await runPublishCli(["--in", outPath, "--dry-run"], {});
     assert.equal(publishCode, 0);
+
+    // Ignored Automation / third-party bot event must exit 0 without writing triage artifact
+    const ignoredEventPath = path.join(tmpDir, "ignored-event.json");
+    const ignoredOutPath = path.join(tmpDir, "ignored-result.json");
+    fs.writeFileSync(
+      ignoredEventPath,
+      JSON.stringify({
+        repository: { full_name: "LYJW131/mygo-music-apple-music" },
+        issue: {
+          number: 2,
+          title: "跟踪 MyGo Music 新版本",
+          body: "<!-- mygo-upstream -->",
+          user: { login: "LYJW131" },
+          labels: [{ name: "Automation" }],
+        },
+      }),
+      "utf8",
+    );
+    const ignoredCode = await runTriageCli(["--event", ignoredEventPath, "--out", ignoredOutPath, "--skip-jev"], {
+      GITHUB_OUTPUT: ghOutPath,
+    });
+    assert.equal(ignoredCode, 0);
+    assert.equal(fs.existsSync(ignoredOutPath), false);
+
+    // Router ignores Automation-labeled issues and third-party [bot] comments
+    const config = loadTestConfig();
+    const state = createEmptyState();
+    const autoNoop = planRouteAction(
+      state,
+      {
+        kind: "handoff",
+        repo: "LYJW131/mygo-music-apple-music",
+        issueNumber: 2,
+        issueTitle: "跟踪 MyGo Music 新版本",
+        issueBody: "<!-- mygo-upstream -->",
+        actor: "LYJW131",
+        commentId: 10,
+        eventTimestampIso: "2026-12-01T10:00:00Z",
+        live: { isClosed: false, labels: ["Automation", "intake: handoff"], latestTrustedStamp: makeHandoffStamp() },
+      },
+      config,
+    );
+    assert.equal(autoNoop.type, "noop");
+
+    const botCommentNoop = planRouteAction(
+      state,
+      {
+        kind: "comment",
+        repo: "AMDL-Web/apple-music-downloader",
+        issueNumber: 96,
+        issueTitle: "Dependency Dashboard",
+        issueBody: "Renovate dashboard",
+        actor: "renovate[bot]",
+        commentId: 11,
+        commentBody: "Updated dependencies",
+        eventTimestampIso: "2026-12-01T10:00:00Z",
+        live: { isClosed: false, labels: ["intake: active"], latestTrustedStamp: makeHandoffStamp() },
+      },
+      config,
+    );
+    assert.equal(botCommentNoop.type, "noop");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
