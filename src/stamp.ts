@@ -75,6 +75,12 @@ export function validateIntakeStamp(value: unknown): { ok: true; stamp: IntakeSt
   if (!Array.isArray(obj.droppedPaths) || obj.droppedPaths.some((p) => typeof p !== "string")) {
     return { ok: false, error: "Invalid droppedPaths array." };
   }
+  if (
+    obj.findings !== undefined &&
+    (!Array.isArray(obj.findings) || obj.findings.some((f) => typeof f !== "string"))
+  ) {
+    return { ok: false, error: "Invalid findings array." };
+  }
 
   const normalizedScores: JevScores = {
     harm: scores.harm,
@@ -83,21 +89,23 @@ export function validateIntakeStamp(value: unknown): { ok: true; stamp: IntakeSt
     deepT3: scores.deepT3,
   };
 
-  return {
-    ok: true,
-    stamp: {
-      v: 1,
-      runId: obj.runId,
-      issueCommentId: obj.issueCommentId as number | null,
-      authorTrust: obj.authorTrust as AuthorTrust,
-      jevScores: normalizedScores,
-      label: obj.label,
-      flags: [...new Set(obj.flags as FlagLabel[])],
-      reproStatus: obj.reproStatus as ReproStatus,
-      artifactUrl: obj.artifactUrl as string | null,
-      droppedPaths: [...(obj.droppedPaths as string[])],
-    },
+  const stamp: IntakeStampV1 = {
+    v: 1,
+    runId: obj.runId,
+    issueCommentId: obj.issueCommentId as number | null,
+    authorTrust: obj.authorTrust as AuthorTrust,
+    jevScores: normalizedScores,
+    label: obj.label,
+    flags: [...new Set(obj.flags as FlagLabel[])],
+    reproStatus: obj.reproStatus as ReproStatus,
+    artifactUrl: obj.artifactUrl as string | null,
+    droppedPaths: [...(obj.droppedPaths as string[])],
   };
+  if (Array.isArray(obj.findings) && obj.findings.length > 0) {
+    stamp.findings = [...(obj.findings as string[])];
+  }
+
+  return { ok: true, stamp };
 }
 
 export function serializeIntakeStamp(stamp: IntakeStampV1, { pretty = false } = {}): string {

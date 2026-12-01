@@ -26,7 +26,7 @@
       "replyGate": "ask-info-auto",
       "forkPolicy": "actions-then-human",
       "maxAutoTurns": 5,
-      "enableReadonlyReview": false,
+      "enableReadonlyReview": true,
       "enableSandboxExec": true,
       "notes": "Phase 0 self-test repository for verifying end-to-end intake pipeline before pilot onboarding"
     },

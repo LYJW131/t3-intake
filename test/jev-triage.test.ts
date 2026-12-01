@@ -173,6 +173,17 @@ test("evaluateTriage routes blocked, harm, missingInfo, forkPatch, deepT3, extra
   assert.equal(handoff.autoReply?.kind, "ack");
   assert.equal(handoff.autoReply?.allowed, true);
 
+  // 5b. High deepT3 with requireReviewBeforeHandoff=true -> Layer 1 readonly_review before handoff
+  const gatedHandoff = evaluateTriage({
+    issue: sampleIssue(),
+    contributors: CONTRIBUTORS,
+    requireReviewBeforeHandoff: true,
+    jevResult: { ok: true, scores: { harm: 0.02, missingInfo: 0.05, forkPatch: 0.01, deepT3: 0.91 }, error: null },
+  });
+  assert.equal(gatedHandoff.route, "readonly_review");
+  assert.equal(gatedHandoff.targetLabel, "intake: triaging");
+  assert.equal(gatedHandoff.needsReadonlyReview, true);
+
   // 6. High deepT3 extra_care user -> needs-human + extra-care flag
   const extraCare = evaluateTriage({
     issue: sampleIssue({ author: "careful_dev" }),

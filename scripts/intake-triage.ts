@@ -22,6 +22,7 @@ import {
   evaluateTriage,
   type TriageDecision,
 } from "../src/jev-triage.ts";
+import { loadRepoContext } from "../src/repo-context.ts";
 import {
   BOT_LOGIN,
   type ContributorRegistry,
@@ -196,6 +197,8 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
 
   const repoConfig = reposConfig.repos[issue.repo];
   const replyGate: ReplyGatePolicy = repoConfig?.replyGate ?? reposConfig.defaults.replyGate;
+  const orchestratorRoot = path.resolve(path.dirname(values["repos-config"]), "..");
+  const repoContext = loadRepoContext({ alias: repoConfig?.alias, orchestratorRoot });
 
   const googleAuth: GoogleAuthConfig = {
     accessToken: env.GOOGLE_ACCESS_TOKEN,
@@ -218,6 +221,7 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
     contributors,
     thresholds,
     replyGate,
+    requireReviewBeforeHandoff: repoConfig?.enableReadonlyReview ?? true,
     jevResult: triageRes,
   });
 
@@ -235,6 +239,7 @@ export async function runTriageCli(argv: string[], env: Record<string, string | 
       issue,
       googleAuth,
       reposConfig.defaults.maxClarifyQuestions || 2,
+      repoContext,
     );
     if (generated.ok && generated.markdown) {
       suggestedComment = generated.markdown;

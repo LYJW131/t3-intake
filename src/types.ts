@@ -58,6 +58,7 @@ export interface IntakeStampV1 {
   reproStatus: ReproStatus;
   artifactUrl: string | null;
   droppedPaths: string[];
+  findings?: string[];
 }
 
 export interface DimensionThreshold {

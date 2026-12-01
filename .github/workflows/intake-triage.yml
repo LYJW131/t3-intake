@@ -209,6 +209,8 @@ jobs:
         run: |
           node .t3-intake/scripts/intake-review.ts \
             --cwd target-repo \
+            --repos-config .t3-intake/config/repos.json \
+            --orchestrator-root .t3-intake \
             --event "$GITHUB_EVENT_PATH" \
             --in "$RUNNER_TEMP/triage/triage-result.json" \
             --out "$RUNNER_TEMP/triage-reviewed.json" \

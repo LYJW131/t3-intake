@@ -301,6 +301,8 @@ export interface TriageEvaluationInput {
   thresholds?: JevThresholdsConfig;
   replyGate?: ReplyGatePolicy;
   rateLimitExceeded?: boolean;
+  /** When true, routes high deepT3 issues through Layer 1 Pi read-only code inspection before handoff. */
+  requireReviewBeforeHandoff?: boolean;
   jevResult: JevCallResult;
 }
 
@@ -507,6 +509,23 @@ export function evaluateTriage(input: TriageEvaluationInput): TriageDecision {
         targetLabel: "intake: needs-human",
         flags: [...flags],
         needsReadonlyReview: false,
+        needsSandboxRun: false,
+        jevDegraded: false,
+        jevError: null,
+        authorTrust,
+        jevScores: scores,
+        harmMatches: harmScan.matches,
+        reasons,
+        autoReply: null,
+      };
+    }
+    if (input.requireReviewBeforeHandoff) {
+      reasons.push("Routing prospective handoff through Layer 1 read-only code review to verify premises and collect file findings.");
+      return {
+        route: "readonly_review",
+        targetLabel: "intake: triaging",
+        flags: [...flags],
+        needsReadonlyReview: true,
         needsSandboxRun: false,
         jevDegraded: false,
         jevError: null,

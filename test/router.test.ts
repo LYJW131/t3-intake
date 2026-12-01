@@ -99,7 +99,7 @@ test("end-to-end offline simulation: new issue -> missingInfo clarify -> author 
   assert.equal(triage2.autoReply?.kind, "ack");
   assert.equal(triage2.autoReply?.allowed, true);
 
-  const handoffStamp = makeHandoffStamp({ issueCommentId: 1001 });
+  const handoffStamp = makeHandoffStamp({ issueCommentId: 1001, findings: ["internal/media/mp4.go:374"] });
   const botComment = renderBotCommentWithStamp("收到，已进入深度排查队列。", handoffStamp);
   const trusted = extractLatestTrustedStamp([{ id: 1002, author: "lyjw131[bot]", body: botComment }]);
   assert.ok(trusted);
@@ -130,6 +130,7 @@ test("end-to-end offline simulation: new issue -> missingInfo clarify -> author 
   assert.equal(planLaunch.type, "launch_worktree");
   if (planLaunch.type === "launch_worktree") {
     assert.match(planLaunch.wrappedPrompt, /<untrusted_external_input/);
+    assert.match(planLaunch.wrappedPrompt, /internal\/media\/mp4\.go:374/);
   }
 
   // Simulate failed write first (Rule 4): bookmark & issue record MUST NOT advance!

@@ -394,6 +394,7 @@ export async function generateClarifyingQuestions(
   issue: IssueInput,
   auth: GoogleAuthConfig,
   maxQuestions = 2,
+  repoContext?: string | null,
 ): Promise<ClarifyGenerationResult> {
   const model = auth.model || GEMINI_HYDROGEN_MODEL;
   const target = buildGenerateContentRequest(auth, model);
@@ -427,7 +428,10 @@ export async function generateClarifyingQuestions(
             `Ask at most ${maxQuestions} concrete, non-redundant clarifying questions needed to reproduce the bug or scope the feature without guessing.`,
             "Match the user's language (Simplified Chinese if the issue is in Chinese; English otherwise).",
             "Do NOT promise fixes, do NOT give unverified technical conclusions, do NOT include @mentions, HTML comments, or shell commands to run.",
-          ].join("\n"),
+            repoContext ? `\n## Repository-Specific Context\n${repoContext}` : null,
+          ]
+            .filter(Boolean)
+            .join("\n"),
         },
       ],
     },

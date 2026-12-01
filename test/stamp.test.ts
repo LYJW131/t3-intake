@@ -29,10 +29,12 @@ test("serializeIntakeStamp and parseIntakeStamp round-trip compact and pretty JS
   assert.equal(parsedCompact.ok, true);
   if (parsedCompact.ok) assert.deepEqual(parsedCompact.stamp, VALID_STAMP);
 
-  const pretty = serializeIntakeStamp(VALID_STAMP, { pretty: true });
+  const pretty = serializeIntakeStamp({ ...VALID_STAMP, findings: ["internal/media/mp4.go:374"] }, { pretty: true });
   const parsedPretty = parseIntakeStamp(`Human summary above\n\n${pretty}`);
   assert.equal(parsedPretty.ok, true);
-  if (parsedPretty.ok) assert.deepEqual(parsedPretty.stamp, VALID_STAMP);
+  if (parsedPretty.ok) {
+    assert.deepEqual(parsedPretty.stamp, { ...VALID_STAMP, findings: ["internal/media/mp4.go:374"] });
+  }
 });
 
 test("validateIntakeStamp rejects malformed versions, scores, labels, and URLs", () => {
