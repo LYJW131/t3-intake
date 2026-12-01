@@ -73,13 +73,16 @@ test("intake-sandbox.yml runs zero-secret bubblewrap sandbox with Docker stopped
   assert.match(yml, /bwrap /);
 });
 
-test("examples/caller-intake.yml stays concise (~15 lines) and filters lyjw131[bot] self-triggers", () => {
+test("examples/caller-intake.yml stays concise (~18 lines), read-only, and filters lyjw131[bot] self-triggers", () => {
   const caller = readRel("examples/caller-intake.yml");
   const lines = caller.trim().split("\n");
   assert.ok(lines.length <= 20, `expected concise caller <= 20 lines, got ${lines.length}`);
   assert.match(caller, /LYJW131\/t3-intake\/\.github\/workflows\/intake-triage\.yml@main/);
   assert.match(caller, /lyjw131\[bot\]/);
   assert.match(caller, /^permissions:\s*\{\}/m);
+  assert.match(caller, /contents:\s*read/);
+  assert.match(caller, /issues:\s*read/);
+  assert.doesNotMatch(caller, /:\s*write\b/);
 });
 
 test("harness settings disable hooks and lock down permissions", () => {

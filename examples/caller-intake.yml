@@ -11,5 +11,8 @@ permissions: {}
 jobs:
   intake:
     if: ${{ (github.event_name == 'issues' && github.actor != 'lyjw131[bot]') || (github.event_name == 'issue_comment' && !github.event.issue.pull_request && github.event.comment.user.login != 'lyjw131[bot]') }}
+    permissions:
+      contents: read
+      issues: read
     uses: LYJW131/t3-intake/.github/workflows/intake-triage.yml@main
     secrets: inherit
