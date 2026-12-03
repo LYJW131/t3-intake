@@ -54,6 +54,37 @@ export type AuthorTrust = "blocked" | "extra_care" | "watched" | "normal" | "mai
 export type ReplyGatePolicy = "all-confirm" | "ask-info-auto" | "guarded-auto-v2" | "full-auto-comment";
 export type ForkPolicy = "no-untrusted-exec" | "actions-then-human";
 export type RouteMode = "worktree" | "coordinator";
+export type IssueComplexity = "simple" | "complex";
+export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
+
+export interface RepoModelTierConfig {
+  l1Model: string;
+  l1ReasoningEffort?: ReasoningEffort;
+  t3ProviderInstanceId?: string;
+  t3Model: string;
+  t3ThoughtLevel?: ReasoningEffort;
+}
+
+export interface RepoModelRoutingConfig {
+  enabled: boolean;
+  defaultComplexity?: IssueComplexity;
+  simple: RepoModelTierConfig;
+  complex: RepoModelTierConfig;
+}
+
+export interface DownstreamModelRoute {
+  complexity: IssueComplexity;
+  l1Model: string;
+  l1ReasoningEffort?: ReasoningEffort;
+  t3Target: {
+    providerInstanceId: string;
+    model: string;
+    options: {
+      thought_level: ReasoningEffort;
+    };
+  };
+  reason: string;
+}
 
 export interface JevScores {
   harm: number | null;
@@ -116,6 +147,7 @@ export interface RepoConfig {
   enableBwrapChecks: boolean;
   ignoreLabels?: string[];
   allowedLinkDomains?: string[];
+  modelRouting?: RepoModelRoutingConfig;
   notes?: string;
 }
 

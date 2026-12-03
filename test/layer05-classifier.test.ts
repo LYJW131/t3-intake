@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 
+import { resolveDownstreamModelRoute } from "../src/daemon.ts";
 import { classifyLayer05 } from "../src/layer05-classifier.ts";
 import type { LlmClient } from "../src/llm-client.ts";
-import type { ContributorRegistry, IssueInput } from "../src/types.ts";
+import type { ContributorRegistry, IssueInput, ReposConfigFile } from "../src/types.ts";
 
 const CONTRIBUTORS: ContributorRegistry = {
   version: 1,
@@ -147,4 +149,139 @@ test("Layer 0.5 fast model blocks subtle abuse/no-op/security reports and degrad
   assert.equal(degraded.wakeL1, true);
   assert.equal(degraded.modelDegraded, true);
   assert.equal(degraded.tightenedAudit, true);
+  assert.equal(degraded.complexity, "simple");
+});
+
+test("Layer 0.5 classifies issue complexity and routes AMDL downstream models between gemini-4-hydrogen (medium) and gemini-4-neon (medium)", async () => {
+  const reposConfig = JSON.parse(fs.readFileSync("config/repos.json", "utf8")) as ReposConfigFile;
+  const amdlConfig = reposConfig.repos["AMDL-Web/apple-music-downloader"];
+  const lyjwpageConfig = reposConfig.repos["LYJW131/lyjwpage"];
+  assert.ok(amdlConfig?.modelRouting?.enabled);
+
+  const mockLlm = (complexity: string): LlmClient => ({
+    async chat() {
+      return {
+        ok: true,
+        model: "mock-fast",
+        content: JSON.stringify({
+          verdict: "proceed",
+          complexity,
+          confidence: 0.92,
+          reason: `classified as ${complexity}`,
+        }),
+        toolCalls: [],
+        finishReason: "stop",
+        promptTokens: 60,
+        completionTokens: 25,
+        estimatedCostUsd: 0.0001,
+        latencyMs: 80,
+        error: null,
+      };
+    },
+  });
+
+  const simpleRes = await classifyLayer05({
+    issue: makeIssue({ title: "How to set per-disc track numbering?", body: "Is there a placeholder for disc track?" }),
+    contributors: CONTRIBUTORS,
+    llmClient: mockLlm("simple"),
+  });
+  assert.equal(simpleRes.verdict, "proceed");
+  assert.equal(simpleRes.complexity, "simple");
+
+  const simpleRoute = resolveDownstreamModelRoute({ repoConfig: amdlConfig, layer05: simpleRes });
+  assert.deepEqual(simpleRoute, {
+    complexity: "simple",
+    l1Model: "google/models/gemini-4-hydrogen",
+    l1ReasoningEffort: "medium",
+    t3Target: {
+      providerInstanceId: "antigravity",
+      model: "gemini-4-hydrogen",
+      options: { thought_level: "medium" },
+    },
+    reason: "classified as simple",
+  });
+
+  const complexRes = await classifyLayer05({
+    issue: makeIssue({
+      title: "FairPlay decryption race condition across amcore-go and desktop WebSocket status",
+      body: "Under concurrent downloads, ALAC decryption deadlocks and desktop UI freezes.",
+    }),
+    contributors: CONTRIBUTORS,
+    llmClient: mockLlm("complex"),
+  });
+  assert.equal(complexRes.verdict, "proceed");
+  assert.equal(complexRes.complexity, "complex");
+
+  const complexRoute = resolveDownstreamModelRoute({ repoConfig: amdlConfig, layer05: complexRes });
+  assert.deepEqual(complexRoute, {
+    complexity: "complex",
+    l1Model: "google/models/gemini-4-neon",
+    l1ReasoningEffort: "medium",
+    t3Target: {
+      providerInstanceId: "antigravity",
+      model: "gemini-4-neon",
+      options: { thought_level: "medium" },
+    },
+    reason: "classified as complex",
+  });
+
+  // Unknown complexity defaults safely to simple, while fork-patch defaults to complex
+  const unknownRes = await classifyLayer05({
+    issue: makeIssue(),
+    contributors: CONTRIBUTORS,
+    llmClient: mockLlm("unknown-tier"),
+  });
+  assert.equal(unknownRes.complexity, "simple");
+
+  const forkRes = await classifyLayer05({
+    issue: makeIssue({ body: "Please merge my fork commit https://github.com/AMDL-Web/apple-music-downloader/pull/999" }),
+    contributors: CONTRIBUTORS,
+    skipModel: true,
+  });
+  assert.equal(forkRes.forkDetected, true);
+  assert.equal(forkRes.complexity, "complex");
+
+  // Repos without modelRouting remain unaffected (null route)
+  assert.ok(lyjwpageConfig);
+  assert.equal(resolveDownstreamModelRoute({ repoConfig: lyjwpageConfig, layer05: complexRes }), null);
+
+  // Follow-up comment on a generic title retains Opening Issue Body context for complexity rating
+  let capturedPrompt = "";
+  const capturePromptLlm: LlmClient = {
+    async chat(req) {
+      capturedPrompt = req.messages[1]?.content ?? "";
+      return {
+        ok: true,
+        model: "mock-fast",
+        content: JSON.stringify({
+          verdict: "proceed",
+          complexity: "complex",
+          confidence: 0.9,
+          reason: "Ongoing cross-component deadlock in opening report",
+        }),
+        toolCalls: [],
+        finishReason: "stop",
+        promptTokens: 80,
+        completionTokens: 20,
+        estimatedCostUsd: 0.0001,
+        latencyMs: 40,
+        error: null,
+      };
+    },
+  };
+  const followUpRes = await classifyLayer05({
+    issue: makeIssue({
+      title: "Downloads freeze",
+      body: "Concurrent downloads deadlock across Go core (amcore-go) and desktop UI WebSocket status.",
+      commentBody: "Yes, still happens on v2.1.2.",
+    }),
+    isFollowUpComment: true,
+    contributors: CONTRIBUTORS,
+    llmClient: capturePromptLlm,
+  });
+  assert.equal(followUpRes.verdict, "proceed");
+  assert.equal(followUpRes.complexity, "complex");
+  assert.ok(capturedPrompt.includes("Opening Issue Body"));
+  assert.ok(capturedPrompt.includes("amcore-go"));
+  assert.ok(capturedPrompt.includes("Yes, still happens on v2.1.2."));
 });

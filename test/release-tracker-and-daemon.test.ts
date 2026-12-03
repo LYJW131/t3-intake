@@ -384,3 +384,137 @@ test("LYJW131/lyjwpage strictly enforces coordinator routeMode and direct-deploy
     store.close();
   }
 });
+
+test("IntakeController applies L0.5 complexity model routing to L1 and L2 escalation for AMDL", async () => {
+  const { dir: amdlDir } = initTempGitRepo();
+  const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), "t3-intake-routing-"));
+  const store = new IntakeStore(path.join(dbDir, "intake.db"));
+  const { reposConfig, contributors } = loadV2Config("config/repos.json", "config/contributors.json");
+  const transport = new ShadowGithubTransport();
+
+  const capturedL1Calls: Array<{ model: string; reasoningEffort?: string }> = [];
+  const mockFast: LlmClient = {
+    async chat() {
+      return {
+        ok: true,
+        model: "mock-fast",
+        content: JSON.stringify({
+          verdict: "proceed",
+          complexity: "complex",
+          confidence: 0.95,
+          reason: "Cross-module decryption and concurrency bug",
+        }),
+        toolCalls: [],
+        finishReason: "stop",
+        promptTokens: 40,
+        completionTokens: 20,
+        estimatedCostUsd: 0.0001,
+        latencyMs: 30,
+        error: null,
+      };
+    },
+  };
+  const mockL1: LlmClient = {
+    async chat(req) {
+      capturedL1Calls.push({ model: req.model, reasoningEffort: req.reasoningEffort });
+      return {
+        ok: true,
+        model: req.model,
+        content: null,
+        toolCalls: [
+          {
+            id: "call_esc",
+            type: "function",
+            function: {
+              name: "propose_escalate_to_dev",
+              arguments: JSON.stringify({
+                updatedGoal: "Fix concurrent FairPlay decryption race in amcore-go",
+                replyMarkdown: "Escalating to engineering for concurrency fix.",
+                citedRefs: ["internal/media/paths.go"],
+                newEvidence: [],
+                newlyFalsifiedHypotheses: [],
+                affectedFiles: ["internal/media/paths.go"],
+                evidenceSummary: "Verified concurrent lock issue.",
+                suggestedApproach: "Serialize decryption key lookup.",
+              }),
+            },
+          },
+        ],
+        finishReason: "tool_calls",
+        promptTokens: 100,
+        completionTokens: 50,
+        estimatedCostUsd: 0.001,
+        latencyMs: 50,
+        error: null,
+      };
+    },
+  };
+
+  try {
+    const controller = new IntakeController({
+      store,
+      reposConfig,
+      contributors,
+      publisher: new BotPublisher({ store, transport, shadowMode: true, skipVetoModel: true }),
+      orchestratorRoot: process.cwd(),
+      mirrorsByAlias: { amdl: amdlDir },
+      fastLlmClient: mockFast,
+      l1LlmClient: mockL1,
+    });
+
+    const out = await controller.processIssueTurn({
+      repoId: 1001,
+      issueId: 901000,
+      repoFullName: "AMDL-Web/apple-music-downloader",
+      issueNumber: 901,
+      title: "Concurrent FairPlay decryption deadlock",
+      body: "Deadlocks when downloading multiple tracks simultaneously.",
+      author: "alice",
+      existingLabels: [],
+      nowIso: "2026-12-03T03:00:00.000Z",
+    });
+
+    assert.equal(out.layer05.complexity, "complex");
+    assert.deepEqual(capturedL1Calls, [
+      { model: "google/models/gemini-4-neon", reasoningEffort: "medium" },
+    ]);
+    assert.equal(out.modelRoute?.complexity, "complex");
+    assert.deepEqual(out.l2Escalation?.modelRoute?.t3Target, {
+      providerInstanceId: "antigravity",
+      model: "gemini-4-neon",
+      options: { thought_level: "medium" },
+    });
+
+    // Explicit l1Model override takes precedence over repo routing without inheriting Gemini reasoningEffort
+    capturedL1Calls.length = 0;
+    const overrideController = new IntakeController({
+      store,
+      reposConfig,
+      contributors,
+      publisher: new BotPublisher({ store, transport, shadowMode: true, skipVetoModel: true }),
+      orchestratorRoot: process.cwd(),
+      mirrorsByAlias: { amdl: amdlDir },
+      fastLlmClient: mockFast,
+      l1LlmClient: mockL1,
+      l1Model: "anthropic/claude-sonnet-5-5",
+    });
+
+    await overrideController.processIssueTurn({
+      repoId: 1001,
+      issueId: 902000,
+      repoFullName: "AMDL-Web/apple-music-downloader",
+      issueNumber: 902,
+      title: "Concurrent FairPlay decryption deadlock 2",
+      body: "Deadlocks when downloading multiple tracks simultaneously.",
+      author: "alice",
+      existingLabels: [],
+      nowIso: "2026-12-03T03:05:00.000Z",
+    });
+
+    assert.deepEqual(capturedL1Calls, [
+      { model: "anthropic/claude-sonnet-5-5", reasoningEffort: undefined },
+    ]);
+  } finally {
+    store.close();
+  }
+});

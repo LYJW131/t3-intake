@@ -22,6 +22,7 @@ import {
   PHASE_TO_PROGRESS_LABEL,
   type CaseSummary,
   type ContributorRegistry,
+  type DownstreamModelRoute,
   type EscalationDossier,
   type FlagLabel,
   type IssueInput,
@@ -80,6 +81,31 @@ export function loadV2Config(
   };
 }
 
+export function resolveDownstreamModelRoute(params: {
+  repoConfig: RepoConfig;
+  layer05: Layer05Result;
+}): DownstreamModelRoute | null {
+  const routing = params.repoConfig.modelRouting;
+  if (!routing?.enabled) return null;
+
+  const complexity = params.layer05.complexity ?? routing.defaultComplexity ?? "simple";
+  const tier = complexity === "complex" ? routing.complex : routing.simple;
+
+  return {
+    complexity,
+    l1Model: tier.l1Model,
+    l1ReasoningEffort: tier.l1ReasoningEffort ?? "medium",
+    t3Target: {
+      providerInstanceId: tier.t3ProviderInstanceId ?? "antigravity",
+      model: tier.t3Model,
+      options: {
+        thought_level: tier.t3ThoughtLevel ?? "medium",
+      },
+    },
+    reason: params.layer05.complexityReason,
+  };
+}
+
 export interface L2EscalationDispatch {
   repo: string;
   issueNumber: number;
@@ -87,6 +113,7 @@ export interface L2EscalationDispatch {
   targetProjectId: string | null;
   targetCoordinatorThreadId: string | null;
   dossier: EscalationDossier;
+  modelRoute: DownstreamModelRoute | null;
   deferredByConcurrencyCap: boolean;
 }
 
@@ -95,6 +122,7 @@ export interface ProcessIssueTurnOutcome {
   issueNumber: number;
   session: IssueSessionRow;
   layer05: Layer05Result;
+  modelRoute: DownstreamModelRoute | null;
   l1: L1TurnResult | null;
   publishOutcome: PublishCommentOutcome | null;
   l2Escalation: L2EscalationDispatch | null;
@@ -342,9 +370,12 @@ export class IntakeController {
           forkDetected: false,
           modelBackend: "deterministic",
           modelDegraded: false,
+          complexity: "simple",
+          complexityReason: "Ignored bot-only or deleted follow-up comment delivery.",
           reasons: ["Ignored bot-only or deleted follow-up comment delivery."],
           estimatedCostUsd: 0,
         },
+        modelRoute: null,
         l1: null,
         publishOutcome: null,
         l2Escalation: null,
@@ -390,6 +421,8 @@ export class IntakeController {
     if (layer05.estimatedCostUsd > 0) {
       this.store.recordDailyBudgetUsage(dayUtc, 0, layer05.estimatedCostUsd, nowIso);
     }
+
+    const modelRoute = resolveDownstreamModelRoute({ repoConfig, layer05 });
 
     // Handle Layer 0.5 early stops (ignore / noop_followup / reject / block_harm / security_or_secret_leak)
     if (!layer05.wakeL1) {
@@ -446,6 +479,7 @@ export class IntakeController {
         issueNumber: params.issueNumber,
         session,
         layer05,
+        modelRoute,
         l1: null,
         publishOutcome: null,
         l2Escalation: null,
@@ -467,6 +501,7 @@ export class IntakeController {
         issueNumber: params.issueNumber,
         session,
         layer05,
+        modelRoute,
         l1: null,
         publishOutcome: null,
         l2Escalation: null,
@@ -509,6 +544,10 @@ export class IntakeController {
       throw new Error("L1 LLM client is required to execute Layer 1 maintainer turn.");
     }
 
+    const explicitL1Model = this.l1Model?.trim() || undefined;
+    const l1Model = explicitL1Model ?? modelRoute?.l1Model;
+    const l1ReasoningEffort = explicitL1Model ? undefined : modelRoute?.l1ReasoningEffort;
+
     // 3. Execute Layer 1 Stateful Maintainer turn
     const l1 = await runL1MaintainerTurn({
       store: this.store,
@@ -522,7 +561,8 @@ export class IntakeController {
       repoContext: resolvedCtx.content,
       forkDetected: layer05.forkDetected,
       llmClient: this.l1LlmClient,
-      model: this.l1Model,
+      model: l1Model,
+      reasoningEffort: l1ReasoningEffort,
       maxToolSteps: this.reposConfig.defaults.maxToolStepsPerTurn,
       publicReplyBudget: repoConfig.publicReplyBudget ?? this.reposConfig.defaults.publicReplyBudget,
     });
@@ -714,6 +754,7 @@ export class IntakeController {
           targetProjectId: repoConfig.projectId ?? null,
           targetCoordinatorThreadId: routeMode === "coordinator" ? (repoConfig.coordinatorThreadId ?? null) : null,
           dossier: l1.escalationDossier,
+          modelRoute,
           deferredByConcurrencyCap: deferred,
         };
       }
@@ -757,6 +798,7 @@ export class IntakeController {
       issueNumber: params.issueNumber,
       session,
       layer05,
+      modelRoute,
       l1,
       publishOutcome,
       l2Escalation,

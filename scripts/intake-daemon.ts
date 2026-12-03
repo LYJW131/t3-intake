@@ -17,7 +17,7 @@ import { IntakeController, loadV2Config, type L2EscalationDispatch } from "../sr
 import { quote } from "../src/harm.ts";
 import { isBotActor } from "../src/jev-triage.ts";
 import type { LabelCommandRunner, LabelSpec } from "../src/labels.ts";
-import { DEFAULT_FAST_MODEL, DEFAULT_L1_MODEL, createMagpieLlmClient } from "../src/llm-client.ts";
+import { DEFAULT_FAST_MODEL, createMagpieLlmClient } from "../src/llm-client.ts";
 import type { PublicCommentRecord } from "../src/op-key.ts";
 import { IntakeStore } from "../src/store.ts";
 import type { IntakeLabel } from "../src/types.ts";
@@ -268,8 +268,11 @@ export async function drainReadyInboxOnce(
             if (opts.onEscalation) {
               await opts.onEscalation(turnOutcome.l2Escalation);
             } else {
+              const routeSummary = turnOutcome.l2Escalation.modelRoute
+                ? ` complexity=${quote(turnOutcome.l2Escalation.modelRoute.complexity)} model=${quote(turnOutcome.l2Escalation.modelRoute.t3Target.model)} thought_level=${quote(turnOutcome.l2Escalation.modelRoute.t3Target.options.thought_level)}`
+                : "";
               console.log(
-                `[L2-ESCALATION] ${quote(`${turnOutcome.repo}#${turnOutcome.issueNumber}`)} routeMode=${quote(turnOutcome.l2Escalation.routeMode)} coordinator=${quote(turnOutcome.l2Escalation.targetCoordinatorThreadId)} deferred=${turnOutcome.l2Escalation.deferredByConcurrencyCap}`,
+                `[L2-ESCALATION] ${quote(`${turnOutcome.repo}#${turnOutcome.issueNumber}`)} routeMode=${quote(turnOutcome.l2Escalation.routeMode)} coordinator=${quote(turnOutcome.l2Escalation.targetCoordinatorThreadId)} deferred=${turnOutcome.l2Escalation.deferredByConcurrencyCap}${routeSummary}`,
               );
             }
           }
@@ -309,7 +312,7 @@ export async function runDaemonCli(argv: string[]): Promise<number> {
       db: { type: "string", default: "" },
       shadow: { type: "boolean", default: true },
       "fast-model": { type: "string", default: DEFAULT_FAST_MODEL },
-      "l1-model": { type: "string", default: DEFAULT_L1_MODEL },
+      "l1-model": { type: "string" },
     },
   });
 
