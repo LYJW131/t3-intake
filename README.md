@@ -1,4 +1,7 @@
-# t3-intake (v2)
+# [DEPRECATED / 已弃用] t3-intake (v2)
+
+> [!CAUTION]
+> **本项目已弃用（Deprecated）**：`LYJW131/t3-intake` 已停止推进与维护。Issue 自动化工作流已回归各业务仓库独立的 GitHub Actions workflow（例如 `AMDL-Web/apple-music-downloader/.github/workflows/issue-intake.yml`），不再通过本地 `intake-daemon` 集中托管。
 
 Pure local stateful GitHub Issues intake controller running on `rog` — zero business-repo workflow intrusion, unified `lyjw131[bot]` GitHub App ingress & egress, credential-free `bwrap` in-repo verification, and deterministic `git merge-base` release-tag callbacks.
 
