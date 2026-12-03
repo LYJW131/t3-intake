@@ -544,6 +544,10 @@ export class IntakeController {
       throw new Error("L1 LLM client is required to execute Layer 1 maintainer turn.");
     }
 
+    const explicitL1Model = this.l1Model?.trim() || undefined;
+    const l1Model = explicitL1Model ?? modelRoute?.l1Model;
+    const l1ReasoningEffort = explicitL1Model ? undefined : modelRoute?.l1ReasoningEffort;
+
     // 3. Execute Layer 1 Stateful Maintainer turn
     const l1 = await runL1MaintainerTurn({
       store: this.store,
@@ -557,8 +561,8 @@ export class IntakeController {
       repoContext: resolvedCtx.content,
       forkDetected: layer05.forkDetected,
       llmClient: this.l1LlmClient,
-      model: modelRoute?.l1Model ?? this.l1Model,
-      reasoningEffort: modelRoute?.l1ReasoningEffort,
+      model: l1Model,
+      reasoningEffort: l1ReasoningEffort,
       maxToolSteps: this.reposConfig.defaults.maxToolStepsPerTurn,
       publicReplyBudget: repoConfig.publicReplyBudget ?? this.reposConfig.defaults.publicReplyBudget,
     });

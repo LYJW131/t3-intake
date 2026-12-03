@@ -484,6 +484,36 @@ test("IntakeController applies L0.5 complexity model routing to L1 and L2 escala
       model: "gemini-4-neon",
       options: { thought_level: "medium" },
     });
+
+    // Explicit l1Model override takes precedence over repo routing without inheriting Gemini reasoningEffort
+    capturedL1Calls.length = 0;
+    const overrideController = new IntakeController({
+      store,
+      reposConfig,
+      contributors,
+      publisher: new BotPublisher({ store, transport, shadowMode: true, skipVetoModel: true }),
+      orchestratorRoot: process.cwd(),
+      mirrorsByAlias: { amdl: amdlDir },
+      fastLlmClient: mockFast,
+      l1LlmClient: mockL1,
+      l1Model: "anthropic/claude-sonnet-5-5",
+    });
+
+    await overrideController.processIssueTurn({
+      repoId: 1001,
+      issueId: 902000,
+      repoFullName: "AMDL-Web/apple-music-downloader",
+      issueNumber: 902,
+      title: "Concurrent FairPlay decryption deadlock 2",
+      body: "Deadlocks when downloading multiple tracks simultaneously.",
+      author: "alice",
+      existingLabels: [],
+      nowIso: "2026-12-03T03:05:00.000Z",
+    });
+
+    assert.deepEqual(capturedL1Calls, [
+      { model: "anthropic/claude-sonnet-5-5", reasoningEffort: undefined },
+    ]);
   } finally {
     store.close();
   }

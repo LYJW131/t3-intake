@@ -244,4 +244,44 @@ test("Layer 0.5 classifies issue complexity and routes AMDL downstream models be
   // Repos without modelRouting remain unaffected (null route)
   assert.ok(lyjwpageConfig);
   assert.equal(resolveDownstreamModelRoute({ repoConfig: lyjwpageConfig, layer05: complexRes }), null);
+
+  // Follow-up comment on a generic title retains Opening Issue Body context for complexity rating
+  let capturedPrompt = "";
+  const capturePromptLlm: LlmClient = {
+    async chat(req) {
+      capturedPrompt = req.messages[1]?.content ?? "";
+      return {
+        ok: true,
+        model: "mock-fast",
+        content: JSON.stringify({
+          verdict: "proceed",
+          complexity: "complex",
+          confidence: 0.9,
+          reason: "Ongoing cross-component deadlock in opening report",
+        }),
+        toolCalls: [],
+        finishReason: "stop",
+        promptTokens: 80,
+        completionTokens: 20,
+        estimatedCostUsd: 0.0001,
+        latencyMs: 40,
+        error: null,
+      };
+    },
+  };
+  const followUpRes = await classifyLayer05({
+    issue: makeIssue({
+      title: "Downloads freeze",
+      body: "Concurrent downloads deadlock across Go core (amcore-go) and desktop UI WebSocket status.",
+      commentBody: "Yes, still happens on v2.1.2.",
+    }),
+    isFollowUpComment: true,
+    contributors: CONTRIBUTORS,
+    llmClient: capturePromptLlm,
+  });
+  assert.equal(followUpRes.verdict, "proceed");
+  assert.equal(followUpRes.complexity, "complex");
+  assert.ok(capturedPrompt.includes("Opening Issue Body"));
+  assert.ok(capturedPrompt.includes("amcore-go"));
+  assert.ok(capturedPrompt.includes("Yes, still happens on v2.1.2."));
 });

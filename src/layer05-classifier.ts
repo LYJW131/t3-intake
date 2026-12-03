@@ -338,13 +338,21 @@ export async function classifyLayer05(options: Layer05ClassifyOptions): Promise<
   }
 
   const model = options.model ?? DEFAULT_FAST_MODEL;
+  const openingBodyContext = cut(cleanText(issue.body), 1_500);
   const textToClassify = wrapUntrustedExternalInput(
     [
       `Event kind: ${options.isFollowUpComment ? "follow_up_comment" : "new_or_updated_issue"}`,
       `Title: ${cut(cleanText(issue.title), 300)}`,
-      options.isFollowUpComment
-        ? `New comment by ${effectiveAuthor}:\n${cut(cleanText(issue.commentBody ?? ""), 2_500)}`
-        : `Body by ${issue.author}:\n${cut(cleanText(issue.body), 4_000)}`,
+      ...(options.isFollowUpComment
+        ? [
+            `New comment by ${effectiveAuthor}:\n${cut(cleanText(issue.commentBody ?? ""), 2_500)}`,
+            ...(openingBodyContext
+              ? [
+                  `Opening Issue Body (for complexity context only; judge verdict and noop_followup strictly from New comment):\n${openingBodyContext}`,
+                ]
+              : []),
+          ]
+        : [`Body by ${issue.author}:\n${cut(cleanText(issue.body), 4_000)}`]),
     ].join("\n\n"),
     {
       source: "layer05-preclassifier",
@@ -374,6 +382,7 @@ export async function classifyLayer05(options: Layer05ClassifyOptions): Promise<
           'Complexity rules (used to route downstream models when verdict is "proceed"):',
           '- "simple": duplicate issue, usage/config/path-placeholder question, single-file typo/docs/UI copy fix, or straightforward clarification.',
           '- "complex": cross-module or cross-surface bugs (e.g. Go core/amcore-go + Web Console + Desktop), DRM/decryption/concurrency/race/memory-leak investigation, multi-file architecture/feature design, or ambiguous root cause.',
+          'For follow_up_comment events, evaluate "verdict" (especially "noop_followup") strictly from the New comment, while rating "complexity" across Title, Opening Issue Body, and New comment so an ongoing complex investigation stays "complex".',
         ].join("\n"),
       },
       { role: "user", content: textToClassify },

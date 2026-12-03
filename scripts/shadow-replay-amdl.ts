@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 import { BotPublisher, ShadowGithubTransport } from "../src/bot-publisher.ts";
 import { discoverHostToolchains } from "../src/bwrap-sandbox.ts";
 import { IntakeController, loadV2Config } from "../src/daemon.ts";
-import { DEFAULT_FAST_MODEL, DEFAULT_L1_MODEL, createMagpieLlmClient } from "../src/llm-client.ts";
+import { DEFAULT_FAST_MODEL, createMagpieLlmClient } from "../src/llm-client.ts";
 import { resolveRepoDualBaseline } from "../src/mirror-pool.ts";
 import { IntakeStore } from "../src/store.ts";
 
@@ -55,6 +55,7 @@ interface ReplayCaseReport {
   latestReleaseTag: string | null;
   layer05Verdict: string;
   l1Wake: boolean;
+  l1ModelUsed: string | null;
   l1ProposalKind: string | null;
   toolSteps: number;
   bwrapChecks: Array<{ command: string; exitCode: number | null; durationMs: number }>;
@@ -76,7 +77,7 @@ async function main(argv: string[]): Promise<number> {
       "amdl-repo": { type: "string", default: process.env.AMDL_REPO_PATH ?? "" },
       "amcore-repo": { type: "string", default: process.env.AMCORE_REPO_PATH ?? "" },
       "fast-model": { type: "string", default: DEFAULT_FAST_MODEL },
-      "l1-model": { type: "string", default: DEFAULT_L1_MODEL },
+      "l1-model": { type: "string" },
       only: { type: "string", default: "" },
       out: { type: "string", default: "" },
     },
@@ -177,6 +178,7 @@ async function main(argv: string[]): Promise<number> {
       latestReleaseTag,
       layer05Verdict: out.layer05.verdict,
       l1Wake: out.layer05.wakeL1,
+      l1ModelUsed: out.l1?.model ?? null,
       l1ProposalKind: out.l1?.proposal.kind ?? null,
       toolSteps: out.l1?.toolSteps ?? 0,
       bwrapChecks: (out.l1?.bwrapRuns ?? []).map((b) => ({
@@ -411,7 +413,7 @@ I am currently using v2.1.1 Desktop app and only see a single Download All butto
     const summaryPayload = {
       generatedAt: new Date().toISOString(),
       fastModel: values["fast-model"],
-      l1Model: values["l1-model"],
+      l1Model: values["l1-model"] ?? "routed-by-layer05",
       totalCostUsd: Math.round(reports.reduce((s, r) => s + r.costUsd, 0) * 100_000) / 100_000,
       releaseLifecycle136: {
         afterMergePhase: merge136[0]?.nextPhase ?? null,

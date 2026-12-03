@@ -17,7 +17,7 @@ import { IntakeController, loadV2Config, type L2EscalationDispatch } from "../sr
 import { quote } from "../src/harm.ts";
 import { isBotActor } from "../src/jev-triage.ts";
 import type { LabelCommandRunner, LabelSpec } from "../src/labels.ts";
-import { DEFAULT_FAST_MODEL, DEFAULT_L1_MODEL, createMagpieLlmClient } from "../src/llm-client.ts";
+import { DEFAULT_FAST_MODEL, createMagpieLlmClient } from "../src/llm-client.ts";
 import type { PublicCommentRecord } from "../src/op-key.ts";
 import { IntakeStore } from "../src/store.ts";
 import type { IntakeLabel } from "../src/types.ts";
@@ -312,7 +312,7 @@ export async function runDaemonCli(argv: string[]): Promise<number> {
       db: { type: "string", default: "" },
       shadow: { type: "boolean", default: true },
       "fast-model": { type: "string", default: DEFAULT_FAST_MODEL },
-      "l1-model": { type: "string", default: DEFAULT_L1_MODEL },
+      "l1-model": { type: "string" },
     },
   });
 
