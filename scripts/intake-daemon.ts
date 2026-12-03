@@ -268,8 +268,11 @@ export async function drainReadyInboxOnce(
             if (opts.onEscalation) {
               await opts.onEscalation(turnOutcome.l2Escalation);
             } else {
+              const routeSummary = turnOutcome.l2Escalation.modelRoute
+                ? ` complexity=${quote(turnOutcome.l2Escalation.modelRoute.complexity)} model=${quote(turnOutcome.l2Escalation.modelRoute.t3Target.model)} thought_level=${quote(turnOutcome.l2Escalation.modelRoute.t3Target.options.thought_level)}`
+                : "";
               console.log(
-                `[L2-ESCALATION] ${quote(`${turnOutcome.repo}#${turnOutcome.issueNumber}`)} routeMode=${quote(turnOutcome.l2Escalation.routeMode)} coordinator=${quote(turnOutcome.l2Escalation.targetCoordinatorThreadId)} deferred=${turnOutcome.l2Escalation.deferredByConcurrencyCap}`,
+                `[L2-ESCALATION] ${quote(`${turnOutcome.repo}#${turnOutcome.issueNumber}`)} routeMode=${quote(turnOutcome.l2Escalation.routeMode)} coordinator=${quote(turnOutcome.l2Escalation.targetCoordinatorThreadId)} deferred=${turnOutcome.l2Escalation.deferredByConcurrencyCap}${routeSummary}`,
               );
             }
           }

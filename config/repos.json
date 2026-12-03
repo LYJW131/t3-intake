@@ -49,6 +49,24 @@
       "publicReplyBudget": 4,
       "maxAutoTurns": 5,
       "enableBwrapChecks": true,
+      "modelRouting": {
+        "enabled": true,
+        "defaultComplexity": "simple",
+        "simple": {
+          "l1Model": "google/models/gemini-4-hydrogen",
+          "l1ReasoningEffort": "medium",
+          "t3ProviderInstanceId": "antigravity",
+          "t3Model": "gemini-4-hydrogen",
+          "t3ThoughtLevel": "medium"
+        },
+        "complex": {
+          "l1Model": "google/models/gemini-4-neon",
+          "l1ReasoningEffort": "medium",
+          "t3ProviderInstanceId": "antigravity",
+          "t3Model": "gemini-4-neon",
+          "t3ThoughtLevel": "medium"
+        }
+      },
       "notes": "Pilot 1: Apple Music downloader (migrated from dev to single-main in PR #127 on 2026-12-01; mirror pool also auto-resolves origin/HEAD)"
     },
     "LYJW131/ringo": {

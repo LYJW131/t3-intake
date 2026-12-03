@@ -25,6 +25,7 @@ import {
   type EscalationDossier,
   type FlagLabel,
   type L1Proposal,
+  type ReasoningEffort,
   type RepoConfig,
   type RepoDualBaseline,
 } from "./types.ts";
@@ -469,6 +470,7 @@ export interface RunL1TurnOptions {
   forkDetected?: boolean;
   llmClient: LlmClient;
   model?: string;
+  reasoningEffort?: ReasoningEffort;
   maxToolSteps?: number;
   publicReplyBudget?: number;
 }
@@ -544,6 +546,7 @@ export async function runL1MaintainerTurn(options: RunL1TurnOptions): Promise<L1
       toolChoice: forceFinal ? "required" : "auto",
       maxTokens: 4096,
       temperature: 0.1,
+      reasoningEffort: options.reasoningEffort,
     });
     totalCostUsd += res.estimatedCostUsd;
 

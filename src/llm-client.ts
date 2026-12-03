@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { FetchLike } from "./jev-triage.ts";
+import type { ReasoningEffort } from "./types.ts";
 
 export const DEFAULT_MAGPIE_BASE_URL = "http://127.0.0.1:3425/v1";
 export const DEFAULT_FAST_MODEL = "anthropic/claude-haiku-5-5";
@@ -37,6 +38,7 @@ export interface ChatCompletionRequest {
   toolChoice?: "auto" | "required" | { type: "function"; function: { name: string } };
   maxTokens?: number;
   temperature?: number;
+  reasoningEffort?: ReasoningEffort;
   responseFormat?: { type: "json_object" };
 }
 
@@ -68,6 +70,12 @@ function estimateCostUsd(model: string, promptTokens: number, completionTokens: 
   }
   if (lower.includes("deepseek-flash")) {
     return (promptTokens * 0.15 + completionTokens * 0.6) / 1_000_000;
+  }
+  if (lower.includes("gemini-4-hydrogen")) {
+    return (promptTokens * 1.5 + completionTokens * 7.5) / 1_000_000;
+  }
+  if (lower.includes("gemini-4-neon")) {
+    return (promptTokens * 3.0 + completionTokens * 15.0) / 1_000_000;
   }
   if (lower.includes("sonnet")) {
     return (promptTokens * 2.0 + completionTokens * 10.0) / 1_000_000;
@@ -101,6 +109,9 @@ export function createMagpieLlmClient(config: LlmClientConfig = {}): LlmClient {
       }
       if (req.responseFormat) {
         body.response_format = req.responseFormat;
+      }
+      if (req.reasoningEffort) {
+        body.reasoning_effort = req.reasoningEffort;
       }
 
       let lastError = "Unknown LLM error";
