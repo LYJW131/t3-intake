@@ -1,4 +1,6 @@
-# AGENTS.md
+# [DEPRECATED / 已弃用] AGENTS.md
+
+> **Status: DEPRECATED / 已弃用** — `LYJW131/t3-intake` has been discontinued and archived in favor of per-repository GitHub Actions workflows (for example, `AMDL-Web/apple-music-downloader/.github/workflows/issue-intake.yml`). Do not deploy `intake-daemon` or add new features here.
 
 Rules for agents developing or maintaining `t3-intake` (v2 — Pure Local Stateful Dual-Layer Architecture).
 
